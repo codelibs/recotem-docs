@@ -266,7 +266,7 @@ An interaction id that is absent from the feature table is not an error: it enco
 
 Two causes account for essentially all of these:
 
-- An **id dtype mismatch**: one blank cell in an otherwise-integer id column makes pandas infer `float64`, so `1` reads back as `1.0`. Pin the type at the source — `dtype: {item_id: str}` on a `csv` source (`dtype` is csv-only; on `bigquery` / `sql` cast in the query instead). Recotem will not coerce it for you: a column reading `1.0` is indistinguishable from one whose ids are literally `"1.0"`, so coercion would risk silently rewriting valid ids.
+- An **id dtype mismatch**: one side reads `1.0` while the other carries `"1"`. Pin the type at the source — `dtype: {item_id: str}` on a `csv` source (`dtype` is csv-only; on `bigquery` / `sql` cast in the query instead). A blank cell that makes pandas read an integer id column as `float64` is undone for you; a float column without one is left as it is, since its ids may really be `"1.0"`.
 - An `id_column` naming a **wrong-but-existing column**, which passes the presence check at fetch time and fails only at encode time.
 
 Coverage is logged per side per phase as `feature_axis_coverage` (`side`, `matched`, `total`). See [Operations — recotem train exits 4 with feature_axis_error](./operations#recotem-train-exits-4-with-feature-axis-error).

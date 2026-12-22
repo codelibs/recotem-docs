@@ -1,11 +1,48 @@
 ---
 title: Upgrading Recotem
-description: "Upgrade Recotem 2.0.0 to 2.1.0: retrain IALS artifacts, fix az:// and gs:// credential paths, rotate disclosed keys, and adjust to moved CLI exit codes."
+description: "Upgrade Recotem to 2.2.0 or 2.1.0: watcher behaviour changes, IALS retraining, credential path fixes, and moved CLI exit codes."
 ---
 
 # Upgrading
 
 Version-to-version upgrade paths, what breaks, and what to do about it. Per-release change lists live on the [GitHub Releases](https://github.com/codelibs/recotem/releases) page; this page carries only the parts that require action.
+
+---
+
+## 2.1.0 → 2.2.0
+
+**No artifact has to be retrained and no recipe has to change.** irspack stays at 0.5.2, and the artifact container and signing keys are unchanged. Upgrade `train` and `serve` in either order, except in the one case in [the next section](#integer-ids-in-a-column-with-nulls-are-written-as-integers).
+
+### Integer ids in a column with nulls are written as integers
+
+pandas loads an integer column that holds a null as a float, so 2.1.0 wrote every id in it as `"1.0"` and requests for `"1"` returned `404 UNKNOWN_USER`. 2.2.0 writes `"1"` and logs `id_column_rewritten_as_integers`.
+
+- The change applies when the recipe is retrained. If your client sends `"1.0"` to work around this, change it to `"1"` at the same time.
+- A really float-typed id column is rewritten only while it holds a null. Cast it to a string in the source if its format must not change.
+- If item ids were written as `"10.0"` and the item metadata file also has a null id, 2.2.0 `serve` no longer joins the metadata until the recipe is retrained. **Retrain before upgrading `serve`, or right after.**
+
+### Editing `output.path` or `item_metadata` now takes effect without a restart
+
+2.1.0 read both from the recipe as it was when `serve` started. 2.2.0 reads them from the recipe as it is on disk now:
+
+- Changing `output.path` re-points the watcher and logs `recipe_output_path_changed`. If nothing exists at the new path yet, the model already in memory keeps serving, but `/v1/health/details` reports `"status": "degraded"` with `artifact missing or unreadable` until the recipe is retrained. **Retrain to the new path right after editing it**, or expect that signal.
+- A changed `item_metadata` block is picked up at the next artifact load, together with the retrained model. If the new metadata cannot be read, that load is refused: the previous model keeps serving and health is degraded.
+
+### A rewritten pointer file is detected even when its mtime does not move
+
+With `versioning: append_sha`, the watcher now compares the pointer file's contents as well. A deploy that copies pointers with `rsync -t`, `cp -p` or a snapshot restore no longer leaves the previous model serving. Nothing to do.
+
+### `TruncatedSVD` artifacts may log a scikit-learn version warning
+
+The 2.1.0 image ships scikit-learn 1.9.0 and the 2.2.0 image ships 1.9.1. Loading a `TruncatedSVDRecommender` artifact across that difference logs `InconsistentVersionWarning`. The artifact loads and serves; retrain the recipe to clear the warning. `recotem inspect` shows which artifacts have `"best_class": "TruncatedSVDRecommender"`.
+
+### Dependencies
+
+`optuna` 5 is now accepted. Its sampler defaults differ from 4.x, so a search can settle on different hyperparameters than 2.1.0 did for the same recipe. A SQLite `training.storage_path` study database written by 2.1.0 with optuna 4.9 is reused as it is, and 2.1.0 can still write to it after a 2.2.0 run.
+
+### Rollback
+
+Roll `serve` or `train` back on its own if you need to: 2.1.0 loads artifacts trained by 2.2.0. Restore any `output.path` or `item_metadata` edit made after the upgrade, since 2.1.0 only reads them at startup and so picks them up on its next restart.
 
 ---
 
