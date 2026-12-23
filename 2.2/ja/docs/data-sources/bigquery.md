@@ -93,6 +93,10 @@ source:
 
 YAML のクォートは重要です: `lookback_days: 30` は `INT64`、`lookback_days: "30"` は `STRING`。SQL のパラメータ型と不一致の場合、ドライランが `Query parameter '@lookback_days' has type STRING which differs from declared type INT64` のようなメッセージで失敗します。
 
+## ID カラムの型
+
+ID は文字列として照合されます。`NUMERIC` の ID は小数部付き (`507.000000000`)、`FLOAT64` の ID は `533.0` になるため、`507` や `533` へのリクエストは 404 になります。このようなカラムはクエリ内でキャストしてください。例: `CAST(item_id AS INT64) AS item_id`。整数でない値の場合は `STRING` にキャストします。
+
 ## GA4 events_* パターン
 
 GA4 は `events_YYYYMMDD` という名前の日付シャードテーブルを使って BigQuery にエクスポートします。`_TABLE_SUFFIX` を使うと、フルテーブルスキャンなしで日付範囲でフィルタリングできます。

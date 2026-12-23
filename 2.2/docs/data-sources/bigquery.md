@@ -93,6 +93,10 @@ Parameter types are inferred from the Python type of the value:
 
 YAML quoting matters: `lookback_days: 30` is `INT64`, `lookback_days: "30"` is `STRING`. Mismatching the SQL parameter type fails the dry-run with a `Query parameter '@lookback_days' has type STRING which differs from declared type INT64`-style message.
 
+## ID column types
+
+IDs are matched as text. A `NUMERIC` ID is written with its decimals (`507.000000000`) and a `FLOAT64` ID as `533.0`, so requests for `507` or `533` return 404. Cast such columns in the query, for example `CAST(item_id AS INT64) AS item_id`, or to `STRING` if the values are not whole numbers.
+
 ## GA4 events_* pattern
 
 GA4 exports to BigQuery using date-sharded tables named `events_YYYYMMDD`. Use `_TABLE_SUFFIX` to filter by date range without a full table scan.
