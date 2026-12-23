@@ -178,7 +178,7 @@ function v2GuideSidebar(lang: 'en' | 'ja', version = ''): DefaultTheme.SidebarIt
   const prefix = `${version}${lang === 'ja' ? '/ja/guide' : '/guide'}`
   const basics = lang === 'ja' ? '基礎編' : 'Basics'
   const advanced = lang === 'ja' ? '進んだ使い方' : 'Advanced'
-  return [
+  const sections: DefaultTheme.SidebarItem[] = [
     {
       text: basics,
       collapsed: false,
@@ -198,6 +198,19 @@ function v2GuideSidebar(lang: 'en' | 'ja', version = ''): DefaultTheme.SidebarIt
       ],
     },
   ]
+  // The frozen 2.0 tree has no practical guides.
+  if (version !== '/2.0') {
+    sections.push({
+      text: lang === 'ja' ? '実践ガイド' : 'Practical Guides',
+      collapsed: false,
+      items: [
+        { text: lang === 'ja' ? 'はじめに' : 'Introduction', link: `${prefix}/practical/` },
+        { text: lang === 'ja' ? 'ネットショップ' : 'Online Store', link: `${prefix}/practical/ecommerce` },
+        { text: lang === 'ja' ? '本の推薦' : 'Books', link: `${prefix}/practical/books` },
+      ],
+    })
+  }
+  return sections
 }
 
 function v2DocsSidebar(lang: 'en' | 'ja', version = ''): DefaultTheme.SidebarItem[] {
