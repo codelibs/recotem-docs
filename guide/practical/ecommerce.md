@@ -160,7 +160,7 @@ recotem train recipes/online_retail.yaml
 recotem inspect artifacts/online_retail.recotem
 ```
 
-Training takes one to two minutes on an 8-core laptop. It uses 480,971 interactions from 5,852 customers and 4,619 products.
+Training takes two to three minutes on an 8-core laptop. It uses 480,971 interactions from 5,852 customers and 4,619 products.
 
 ## Read the result
 
@@ -268,7 +268,7 @@ curl -sX POST http://localhost:8080/v1/recipes/online_retail:batch-recommend \
   -d '{"requests": [{"user_id": "13085", "limit": 3}, {"user_id": "12748", "limit": 3}]}'
 ```
 
-Each entry of `results` has its own `status`, so one unknown customer does not fail the request. In the response, batch items carry `item_id` and `score` without the product name.
+Each entry of `results` has its own `status`, so one unknown customer does not fail the request. In the response, batch items carry `item_id` and `score` only, unless you set `include_metadata`.
 
 ## Keep it up to date
 

@@ -94,6 +94,8 @@ interactions: 4,079,026 (from 5,976,479 ratings)
 books: 10,000, held out for cold start: 100
 ```
 
+During training you will see a `feature_vocabulary_pruned` warning for `authors`: with `min_frequency: 3`, 3,215 of the 10,000 books carry no author feature. That is the price of the smaller feature set.
+
 ## Write the recipe
 
 Save this as `recipes/goodbooks.yaml`:
@@ -162,7 +164,7 @@ recotem train recipes/goodbooks.yaml
 recotem inspect artifacts/goodbooks.recotem
 ```
 
-This is the slow step: about 13 minutes and 1.5 GB of memory on an 8-core laptop. It uses 4,079,026 interactions from 53,406 readers and 9,900 books.
+This is the slow step: 13 to 17 minutes and about 1.5 GB of memory on an 8-core laptop. It uses 4,079,026 interactions from 53,406 readers and 9,900 books.
 
 | Model | NDCG@10 |
 |---|---|
@@ -259,7 +261,7 @@ The request succeeds, but the answer is useless: general best sellers, with scor
 
 ### Why this happens
 
-`recotem inspect` shows a parameter called `lambda_item_feature`, here about 660,000. It controls how strongly the features are used: **the larger it is, the less they count**. The search chooses it to rank *known* books well. When features do not help with that, it picks a very large value, and new books get almost nothing from their features. `best_score` cannot show this, and `"active": true` in the artifact header does not either. See [Operations — Feature-aware iALS sizing](/2.2/docs/operations#feature-aware-ials-sizing). The value cannot be set in the recipe.
+`recotem inspect` shows a parameter called `lambda_item_feature`, here about 660,000. It controls how strongly the features are used: **the larger it is, the less they count**. The search tries values from 1 to 1,000,000 and scores each candidate only on *known* books, so nothing checks what the value does to new ones. With these 10 trials the candidates are random draws, and the winner happens to have a value near the top, so new books get almost nothing from their features. `best_score` cannot show this, and `"active": true` in the artifact header does not either. See [Operations — What `best_score` is, and is not](/2.2/docs/operations#what-best-score-is-and-is-not). The value cannot be set in the recipe.
 
 ### Check it with your data
 
@@ -319,7 +321,7 @@ python check_cold_start.py
 
 One percent means the features are doing nothing here. There is no universal pass mark; also read the suggestions for a few books you know well.
 
-Run this check after every retrain, since the chosen value can change with the data. Until it passes, do not show cold-start results to your visitors: for a new book, list other books by the same author or on the same shelf, straight from your catalogue. Once readers have rated the book and you retrain, it is recommended like any other.
+Training the same recipe again on similar data draws the same candidates, so expect a similar result. A different `training.split.seed` or a larger `n_trials` gives other candidates, without any guarantee that the winner is better. Run this check after every retrain. Until it passes, do not show cold-start results to your visitors: for a new book, list other books by the same author or on the same shelf, straight from your catalogue. Once readers have rated the book and you retrain, it is recommended like any other.
 
 ## Use your own data
 

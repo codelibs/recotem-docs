@@ -160,7 +160,7 @@ recotem train recipes/online_retail.yaml
 recotem inspect artifacts/online_retail.recotem
 ```
 
-8コアのノート PC で1〜2分かかります。顧客 5,852 人、商品 4,619 点、インタラクション 480,971 件を使います。
+8コアのノート PC で2〜3分かかります。顧客 5,852 人、商品 4,619 点、インタラクション 480,971 件を使います。
 
 ## 結果を読む
 
@@ -268,7 +268,7 @@ curl -sX POST http://localhost:8080/v1/recipes/online_retail:batch-recommend \
   -d '{"requests": [{"user_id": "13085", "limit": 3}, {"user_id": "12748", "limit": 3}]}'
 ```
 
-`results` の各要素に `status` があるため、知らない顧客が1人混ざってもリクエスト全体は失敗しません。一括取得の応答には `item_id` と `score` だけが含まれ、商品名は付きません。
+`results` の各要素に `status` があるため、知らない顧客が1人混ざってもリクエスト全体は失敗しません。一括取得の応答は、`include_metadata` を指定しない限り `item_id` と `score` だけです。
 
 ## 運用する
 
