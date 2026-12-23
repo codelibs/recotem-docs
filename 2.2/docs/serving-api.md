@@ -68,6 +68,7 @@ Get top-K recommendations for a single user.
 | `user_id` | string | required, 1–256 chars | — | User identifier as seen in training data. |
 | `limit` | integer | 1–1000 | `10` | Maximum number of items to return. |
 | `exclude_items` | string[] \| null | optional, ≤1000 items | null | Item IDs to exclude from the result. |
+| `candidate_items` | string[] \| null | optional, ≤1000 items | null | Only these item IDs may be returned. See [Candidate items](#candidate-items). |
 | `user_features` | object \| null | optional, ≤64 keys; keys 1–256 chars; string values ≤8192 chars | null | Raw feature values keyed by the recipe's `features.user` column names. Only meaningful against a model trained with a [`features:`](./recipe-reference#features) block. See [Feature-aware cold start](#feature-aware-cold-start). |
 
 ```json
@@ -94,6 +95,8 @@ Get top-K recommendations for a single user.
 
 Items are ordered by descending `score`. The `score` field is always a finite number (NaN and Inf are rejected internally). Each item always contains `item_id` and `score`; additional fields are joined from the item metadata configured in the recipe's `item_metadata` block. Because `RecommendItem` permits extra fields, metadata-derived fields appear alongside `item_id` and `score`.
 
+The response also carries `"fallback": "popular"` when the items are the [popularity fallback](#popular-items-for-unknown-users) rather than a personalised ranking. The field is absent otherwise, not `null`.
+
 **Status codes:**
 
 | Code | Condition | Error code |
@@ -103,13 +106,13 @@ Items are ordered by descending `score`. The `score` field is always a finite nu
 | 400 | A `numerical` feature value standardizes to a magnitude the cold-start solver cannot use | `FEATURE_VALUE_UNUSABLE` |
 | 401 | Missing `X-API-Key` | `MISSING_API_KEY` |
 | 401 | Key does not match any entry | `INVALID_API_KEY` |
-| 404 | `user_id` was not seen during training (and no usable `user_features` were supplied) | `UNKNOWN_USER` |
+| 404 | `user_id` was not seen during training, no `user_features` were supplied, and the recipe does not set `on_unknown_user: popular` | `UNKNOWN_USER` |
 | 413 | Request body exceeds `RECOTEM_MAX_BODY_BYTES` | `PAYLOAD_TOO_LARGE` |
 | 422 | Request body failed schema validation | `VALIDATION_ERROR` |
 | 503 | Recipe is not loaded | `RECIPE_UNAVAILABLE` |
 
 ::: tip UNKNOWN_USER is not a server error
-A 404 for an unknown user is expected for new users not seen during training. Handle it in your application layer — for example, fall back to popularity-based recommendations. On a model trained with a [`features:`](./recipe-reference#features) block you can instead supply `user_features` and get a real recommendation for that new user; see [Feature-aware cold start](#feature-aware-cold-start).
+A 404 for an unknown user is expected for new users not seen during training. Set [`on_unknown_user: popular`](#popular-items-for-unknown-users) in the recipe to get popular items instead, or handle the 404 in your application. On a model trained with a [`features:`](./recipe-reference#features) block you can instead supply `user_features` and get a real recommendation for that new user; see [Feature-aware cold start](#feature-aware-cold-start).
 :::
 
 **curl example:**
@@ -136,6 +139,7 @@ Get items related to one or more seed items.
 | `seed_items` | string[] | required, 1–100 items | — | Item IDs used as seeds. |
 | `limit` | integer | 1–1000 | `10` | Maximum number of items to return. |
 | `exclude_items` | string[] \| null | optional | null | Item IDs to exclude from the result. |
+| `candidate_items` | string[] \| null | optional, ≤1000 items | null | Only these item IDs may be returned. See [Candidate items](#candidate-items). |
 | `user_features` | object \| null | optional, ≤64 keys; keys 1–256 chars; string values ≤8192 chars | null | Raw feature values keyed by the recipe's `features.user` column names. Adds a profile prior to the seed-history solve. See [Feature-aware cold start](#feature-aware-cold-start). |
 | `item_features` | object[string, object] \| null | optional, ≤100 outer keys; each value ≤64 keys | null | Raw feature values for seed items absent from training, keyed by seed item id. See [Feature-aware cold start](#feature-aware-cold-start). |
 
@@ -157,7 +161,7 @@ Get items related to one or more seed items.
 | 400 | A `numerical` feature value standardizes to a magnitude the cold-start solver cannot use | `FEATURE_VALUE_UNUSABLE` |
 | 401 | Authentication failure | `MISSING_API_KEY` / `INVALID_API_KEY` |
 | 404 | All seed items are unknown to the model | `UNKNOWN_SEED_ITEMS` |
-| 404 | Seeds are known but no candidates survive ranking | `NO_CANDIDATES` |
+| 404 | Seeds are known but no candidates survive ranking (requests without `candidate_items`) | `NO_CANDIDATES` |
 | 413 | Request body exceeds `RECOTEM_MAX_BODY_BYTES` | `PAYLOAD_TOO_LARGE` |
 | 422 | Schema validation failure | `VALIDATION_ERROR` |
 | 501 | The recipe's trained algorithm cannot score a synthetic user built from `seed_items` | `RELATED_NOT_SUPPORTED` |
@@ -180,7 +184,7 @@ HTTP=501
 Because the algorithm is chosen by the Optuna search, listing `BPRFM` alongside others in `training.algorithms` means the verb's availability depends on which one wins. If your application needs related items, do not list `BPRFM`; if it wins anyway, `recotem inspect` shows `best_class` before you deploy. Search `503` and `501` differently in client retry logic: `503` clears when the artifact loads, `501` never clears without a retrain.
 :::
 
-`NO_CANDIDATES` is raised identically on every branch of this verb — the all-seeds-known path and both feature-aware cold-start branches — so a client may branch on HTTP status regardless of which path served the request.
+`NO_CANDIDATES` is raised identically on every branch of this verb — the all-seeds-known path and both feature-aware cold-start branches — so a client may branch on HTTP status regardless of which path served the request. A request that carries `candidate_items` is the exception on every branch: an empty result is `200` with `"items": []`.
 
 **curl example:**
 
@@ -206,7 +210,7 @@ Get recommendations for multiple users in a single request. Uses an Algolia-styl
 | `requests` | RecommendRequest[] | 1–256 items | — | Per-user recommendation requests. Each element has the same shape as the `:recommend` body, including the optional `user_features` cold-start mapping. |
 | `include_metadata` | boolean | — | `false` | When `false`, metadata-joined fields are omitted from `items` for bulk-performance reasons. Set to `true` to get the same item shape as the single-user endpoint. |
 
-Each element accepts `user_features` exactly as the single `:recommend` endpoint does (see [Feature-aware cold start](#feature-aware-cold-start)). An element whose model has no matching feature state surfaces as `status: "error"` with `code: "FEATURES_NOT_SUPPORTED"` rather than failing the whole batch. Batching is also the recommended path for bulk cold start — it amortizes the per-request solve from 300–500 µs to 8–12 µs per user.
+Each element accepts `candidate_items` and `user_features` exactly as the single `:recommend` endpoint does (see [Feature-aware cold start](#feature-aware-cold-start)). An element answered by the [popularity fallback](#popular-items-for-unknown-users) has `status: "ok"` and `"fallback": "popular"`. An element whose model has no matching feature state surfaces as `status: "error"` with `code: "FEATURES_NOT_SUPPORTED"` rather than failing the whole batch. Batching is also the recommended path for bulk cold start — it amortizes the per-request solve from 300–500 µs to 8–12 µs per user.
 
 ```json
 {
@@ -303,7 +307,7 @@ The two caps guard different dimensions and neither subsumes the other: `sum(lim
 A single `:recommend-related` call cannot reach this cap: `seed_items` is capped at 100, so a maximal single request is 100 solves.
 :::
 
-Each element accepts `user_features` / `item_features` exactly as the single `:recommend-related` endpoint does, including the case A/B/C precedence rules. An element that produces no survivors surfaces as `status: "error"` with `code: "NO_CANDIDATES"`, on every branch.
+Each element accepts `user_features` / `item_features` exactly as the single `:recommend-related` endpoint does, including the case A/B/C precedence rules. An element that produces no survivors surfaces as `status: "error"` with `code: "NO_CANDIDATES"`, on every branch — unless it carries `candidate_items`, in which case it is `status: "ok"` with `"items": []`.
 
 On a recipe whose trained algorithm cannot score a synthetic user — BPRFM is the only one — **every** element surfaces as `status: "error"` with `code: "RELATED_NOT_SUPPORTED"` and the HTTP status stays `200`. The single-verb form returns `501` instead; see the warning under [`:recommend-related`](#post-v1-recipes-name-recommend-related).
 
@@ -640,7 +644,7 @@ scrape_configs:
 | `recotem_bigquery_storage_fallback_total` | Counter | `reason` |
 | `recotem_recipes_dir_scan_failures_total` | Counter | `error_class` |
 
-The `verb` label takes values `recommend`, `recommend-related`, `batch-recommend`, `batch-recommend-related`. The `status` label on `recotem_v1_requests_total` takes values `ok`, `unknown_user`, `unknown_seed_items`, `no_candidates`, `unavailable`, `recipe_not_found`, `validation_error`, `features_not_supported`, `feature_value_unusable`, `related_not_supported`, and `error`. The `reason` label on `recotem_artifact_load_failures_total` takes values `read`, `parse`, `hmac`, `header_json`, `deserialize`, `metadata`, `yaml`, `unexpected`, `dir_scan`, `timeout`, `version_skew`, `feature_version`, `feature_state`, `recipe_name`, and `size_cap` (the artifact or payload byte cap refused the file). The `case` label on `recotem_v1_cold_start_requests_total` takes values `features_only` (case A), `features_and_history` (case B), and `cold_seeds` (case C).
+The `verb` label takes values `recommend`, `recommend-related`, `batch-recommend`, `batch-recommend-related`. The `status` label on `recotem_v1_requests_total` takes values `ok`, `unknown_user`, `unknown_seed_items`, `no_candidates`, `unavailable`, `recipe_not_found`, `validation_error`, `features_not_supported`, `feature_value_unusable`, `related_not_supported`, and `error`. The `reason` label on `recotem_artifact_load_failures_total` takes values `read`, `parse`, `hmac`, `header_json`, `deserialize`, `metadata`, `yaml`, `unexpected`, `dir_scan`, `timeout`, `version_skew`, `feature_version`, `feature_state`, `recipe_name`, and `size_cap` (the artifact or payload byte cap refused the file). The `case` label on `recotem_v1_cold_start_requests_total` takes values `features_only` (case A), `features_and_history` (case B), `cold_seeds` (case C), and `popular` (the [popularity fallback](#popular-items-for-unknown-users)).
 
 ::: warning `status="error"` is server faults only
 `features_not_supported` and `feature_value_unusable` are client-caused outcomes and carry their own `status` labels precisely so a malformed client cannot page on-call. Alert on `status="error"` exactly — never on `status!="ok"`.
@@ -674,6 +678,46 @@ Note the contrast with `:recommend-related`'s own seed handling: the seed items 
 
 ---
 
+## Candidate items
+
+`candidate_items` limits **what may be returned**, for cases such as "in stock only". All four inference verbs accept it, including each element of the two batch verbs.
+
+```json
+{"user_id": "u1", "limit": 10, "candidate_items": ["item-1", "item-2", "item-3"]}
+```
+
+- The ranker chooses only among these ids, on every path: known users, seed items, cold start and the popularity fallback.
+- At most 1000 ids. Ids the model does not know are ignored, and duplicates are removed.
+- `[]`, or a list with no known id, returns `"items": []`.
+- It does not turn an error about the *request subject* into an empty list: `UNKNOWN_USER` and `UNKNOWN_SEED_ITEMS` are unchanged.
+- `exclude_items` still filters afterwards, so a response can be shorter than `limit`.
+
+Without the field, behaviour is unchanged. A server older than 2.2.0 rejects it with `422`.
+
+---
+
+## Popular items for unknown users
+
+With [`on_unknown_user: popular`](./recipe-reference#on-unknown-user) in the recipe, `:recommend` and `:batch-recommend` answer a `user_id` absent from training with popular items instead of `404 UNKNOWN_USER`:
+
+```json
+{
+  "request_id": "a1b2c3d4e5f6",
+  "recipe": "purchase_log",
+  "model_version": "sha256:a3f2...e91d",
+  "items": [{"item_id": "item-42", "score": 128.0}, {"item_id": "item-17", "score": 97.0}],
+  "fallback": "popular"
+}
+```
+
+- Items are ranked by the number of distinct users who interacted with them in the loaded model's training data. `score` is that count, so it is not comparable with a personalised score.
+- `limit`, `candidate_items`, `exclude_items` and item metadata work as usual.
+- A request with `user_features` takes the [feature cold-start](#feature-aware-cold-start) path instead, including its error responses. It does not fall back.
+- The related verbs are not affected.
+- Each fallback increments `recotem_v1_cold_start_requests_total` with `case="popular"`.
+
+---
+
 ## Feature-aware cold start
 
 `user_features` and `item_features` are only meaningful against a model trained with a [`features:`](./recipe-reference#features) block. They are accepted (and validated) on every model, but a model with no matching feature state — or whose search winner is not feature-capable — responds `400 FEATURES_NOT_SUPPORTED` rather than silently ignoring the field or guessing.
@@ -690,7 +734,7 @@ Whether a given artifact can serve these cases is readable up front, without sen
 
 If a request supplies both a cold seed's `item_features` **and** `user_features` on `:recommend-related`, **case C wins**: a cold seed has no row in the seed-history matrix that case B's solve uses, so running case B alone would silently drop that seed's contribution. Case C is the only path that can actually use a cold seed's features.
 
-Each case increments `recotem_v1_cold_start_requests_total` under a `case` label of `features_only`, `features_and_history`, or `cold_seeds` respectively.
+Each case increments `recotem_v1_cold_start_requests_total` under a `case` label of `features_only`, `features_and_history`, or `cold_seeds` respectively. The [popularity fallback](#popular-items-for-unknown-users) uses the same counter with `case="popular"`.
 
 ::: tip A known `user_id` with `user_features` supplied is not an error
 The learned embedding from that user's real interaction history strictly dominates a profile prior, so the server always prefers it and simply **ignores** the supplied `user_features` — it does not reject the request. This lets a client always send the user's profile on every request without needing to know in advance whether the user is new or returning.
@@ -829,9 +873,9 @@ Read `body.get("code")`, not `body["code"]`. A client that indexes the key direc
 |---|---|---|
 | `RECIPE_UNAVAILABLE` | 503 | Recipe exists in the registry but its artifact is not loaded. |
 | `RECIPE_NOT_FOUND` | 404 | Recipe name does not exist in the registry at all. |
-| `UNKNOWN_USER` | 404 | `user_id` was not present in the training idmap. |
+| `UNKNOWN_USER` | 404 | `user_id` was not present in the training idmap, and neither `user_features` nor `on_unknown_user: popular` applied. |
 | `UNKNOWN_SEED_ITEMS` | 404 | All items in `seed_items` are unknown to the model. |
-| `NO_CANDIDATES` | 404 | Seed items are known but no candidates survive the ranking stage. |
+| `NO_CANDIDATES` | 404 | Seed items are known but no candidates survive the ranking stage. Not raised for a request with `candidate_items`. |
 | `FEATURES_NOT_SUPPORTED` | 400 (HTTP) / per-element (batch) | `user_features` / `item_features` were supplied to a model with no matching feature state — no `features:` block, or a search winner that cannot consume the encoder state (`features.active: false`). |
 | `FEATURE_VALUE_UNUSABLE` | 400 | A `numerical` feature value standardizes to a magnitude that makes the per-request cold-start solve numerically singular. The message describes the *standardized* value, not the raw one. |
 | `RELATED_NOT_SUPPORTED` | 501 (HTTP) / per-element (batch) | The recipe's trained algorithm cannot score a synthetic user built from `seed_items`, so the two related verbs are unavailable on it. `BPRFMRecommender` is the only supported algorithm in this position. Never clears on retry — it needs a retrain with a different algorithm. |

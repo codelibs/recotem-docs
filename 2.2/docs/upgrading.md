@@ -1,6 +1,6 @@
 ---
 title: Upgrading Recotem
-description: "Upgrade Recotem to 2.2.0 or 2.1.0: watcher behaviour changes, IALS retraining, credential path fixes, and moved CLI exit codes."
+description: "Upgrade Recotem to 2.2.0 or 2.1.0: CSV id changes, watcher behaviour, IALS retraining, credential path fixes, and moved CLI exit codes."
 ---
 
 # Upgrading
@@ -11,11 +11,25 @@ Version-to-version upgrade paths, what breaks, and what to do about it. Per-rele
 
 ## 2.1.0 → 2.2.0
 
-**No artifact has to be retrained and no recipe has to change.** irspack stays at 0.5.2, and the artifact container and signing keys are unchanged. Upgrade `train` and `serve` in either order, except in the one case in [the next section](#integer-ids-in-a-column-with-nulls-are-written-as-integers).
+**No artifact has to be retrained and no existing recipe has to change.** irspack stays at 0.5.2, and the artifact container and signing keys are unchanged. Some things do change at the next retrain, so read [CSV id columns](#csv-id-columns-are-read-as-text) and [Offline scores](#offline-scores-may-shift-once) before you retrain.
+
+Upgrade `train` and `serve` in either order, with two exceptions: [integer ids in a column with nulls](#integer-ids-in-a-column-with-nulls-are-written-as-integers), and [new recipe keys and request fields](#new-recipe-keys-and-request-fields), which a server must support before you use them.
+
+### CSV id columns are read as text
+
+2.1.0 let pandas infer the type of a CSV id column, so `00001` was trained as `1`: a request for `00001` returned 404, and item metadata (loaded as text) did not match. 2.2.0 reads `schema.user_column`, `schema.item_column` and a feature table's `id_column` as the text in the file.
+
+The change applies when a recipe is retrained. Check your CSV files first:
+
+- **The spelling of some ids changes.** Leading zeros and `+` signs are kept (`00001`, not `1`), and values such as `1e3` or `TRUE` stay as written. A client that keeps sending `1` for `00001` gets `404` (`UNKNOWN_USER` or `UNKNOWN_SEED_ITEMS`) after the retrain, and an `exclude_items` entry in the old spelling no longer excludes anything.
+- **Joins across sources can break.** Zero-padded CSV ids no longer match integer ids from another source, such as a Parquet or SQL feature table, or a metadata file keyed `1`. A feature table with no matching id at all aborts training with `feature_axis_error`.
+- **To keep the old parsing**, set an explicit type on the source, for example `dtype: {user_id: int64, item_id: int64}`. `int64` cannot hold blank cells.
+
+Parquet, SQL and BigQuery ids are unchanged. Reading very large CSV files is somewhat slower (about 2 seconds more for 3 million rows).
 
 ### Integer ids in a column with nulls are written as integers
 
-pandas loads an integer column that holds a null as a float, so 2.1.0 wrote every id in it as `"1.0"` and requests for `"1"` returned `404 UNKNOWN_USER`. 2.2.0 writes `"1"` and logs `id_column_rewritten_as_integers`.
+pandas loads an integer column that holds a null as a float, so 2.1.0 wrote every id in it as `"1.0"` and requests for `"1"` returned `404 UNKNOWN_USER`. 2.2.0 writes `"1"`. For numeric columns (Parquet, SQL, BigQuery, or a CSV with a numeric `dtype`) it logs `id_column_rewritten_as_integers`. CSV id columns are otherwise [read as text](#csv-id-columns-are-read-as-text): they need no rewrite, and a `1.0` written in the file stays `1.0`.
 
 - The change applies when the recipe is retrained. If your client sends `"1.0"` to work around this, change it to `"1"` at the same time.
 - A really float-typed id column is rewritten only while it holds a null. Cast it to a string in the source if its format must not change.
@@ -32,6 +46,33 @@ pandas loads an integer column that holds a null as a float, so 2.1.0 wrote ever
 
 With `versioning: append_sha`, the watcher now compares the pointer file's contents as well. A deploy that copies pointers with `rsync -t`, `cp -p` or a snapshot restore no longer leaves the previous model serving. Nothing to do.
 
+### Offline scores may shift once
+
+Two fixes to the train/validation split take effect at the next retrain:
+
+- `split.seed` gave a different holdout in each process. The same data now gives the same one, without setting `PYTHONHASHSEED`.
+- Under `time_global` with `dedup: none`, the search trained on repeat counts while the final refit was binary. Both are binary now.
+
+So `best_score`, and possibly the winning algorithm or its hyperparameters, can move once for `random` and `time_user`, and for `time_global` with `dedup: none` when pairs repeat. Do not compare it with a `best_score` from before the upgrade.
+
+### New recipe keys and request fields
+
+All are optional, and leaving them out keeps the earlier behaviour.
+
+| Addition | Where |
+|---|---|
+| [`on_unknown_user`](/2.2/docs/recipe-reference#on-unknown-user) | Recipe, top level |
+| [`schema.weight_column`](/2.2/docs/recipe-reference#interaction-weights) | Recipe |
+| [`source.maximum_bytes_billed`](/2.2/docs/data-sources/bigquery#cost-and-time-limits) | Recipe, BigQuery sources |
+| [`item_metadata.encoding`](/2.2/docs/recipe-reference#item-metadata) | Recipe |
+| [`candidate_items`](/2.2/docs/serving-api#candidate-items) | Request body of the four inference verbs |
+
+2.1.0 rejects all of them. Upgrade `train` and `serve` before adding a key to a recipe they read, and upgrade `serve` before clients send `candidate_items`.
+
+### `train` in a container now stops on SIGTERM
+
+As PID 1, `recotem train` used to ignore SIGTERM until the container runtime killed it (exit 137). It now [exits 143](/2.2/docs/exit-codes#train-stopped-by-sigterm-143), once any long native call in progress returns. Update a supervisor that matches on the old status.
+
 ### `TruncatedSVD` artifacts may log a scikit-learn version warning
 
 The 2.1.0 image ships scikit-learn 1.9.0 and the 2.2.0 image ships 1.9.1. Loading a `TruncatedSVDRecommender` artifact across that difference logs `InconsistentVersionWarning`. The artifact loads and serves; retrain the recipe to clear the warning. `recotem inspect` shows which artifacts have `"best_class": "TruncatedSVDRecommender"`.
@@ -40,9 +81,15 @@ The 2.1.0 image ships scikit-learn 1.9.0 and the 2.2.0 image ships 1.9.1. Loadin
 
 `optuna` 5 is now accepted. Its sampler defaults differ from 4.x, so a search can settle on different hyperparameters than 2.1.0 did for the same recipe. A SQLite `training.storage_path` study database written by 2.1.0 with optuna 4.9 is reused as it is, and 2.1.0 can still write to it after a 2.2.0 run.
 
+2.2.0 supports Python 3.15 and raises two minimum versions: `uvicorn>=0.50`, and `sqlalchemy>=2.0.42` for the `postgres`, `mysql` and `sqlite` extras.
+
 ### Rollback
 
 Roll `serve` or `train` back on its own if you need to: 2.1.0 loads artifacts trained by 2.2.0. Restore any `output.path` or `item_metadata` edit made after the upgrade, since 2.1.0 only reads them at startup and so picks them up on its next restart.
+
+**Remove the [new keys](#new-recipe-keys-and-request-fields) from your recipes, and stop sending `candidate_items`, before you roll back.** 2.1.0 `serve` skips a recipe file with an unknown key: the recipe is not served, and `/v1/health` stays `200` with only the `skipped` count to show it. 2.1.0 `train` exits 2 on such a file, and 2.1.0 `serve` answers `candidate_items` with `422`.
+
+Retraining a CSV recipe on 2.1.0 brings back the old id spelling, so clients that moved to the new one have to move back.
 
 ---
 

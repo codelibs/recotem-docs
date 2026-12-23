@@ -163,11 +163,11 @@ features:
 最初から正しく設定しておきたい点が 2 つあります。
 
 - **`training.algorithms` に `IALS` を含める必要があります。** 現時点で唯一のフィーチャー対応アルゴリズムです。`IALS` を含まない `features:` ブロックはレシピのロード時に拒否されます。
-- **`id_column` の値はインタラクションの ID と文字列として一致する必要があります。** `1` は `"1"` に一致しますが、`1.0` は一致しません。空セルが 1 つあるだけで pandas は整数の ID カラムを `float64` として読み込み、すべての ID が `1.0` になって学習が `feature_axis_error` で中断します。ソース側で型を固定してください — CSV なら `dtype: {item_id: str}`、BigQuery や SQL なら `CAST(item_id AS STRING)` です。
+- **`id_column` の値はインタラクションの ID と文字列として一致する必要があります。** `1` は `"1"` に一致しますが、`1.0` は一致しません。CSV ソースは ID カラムをファイルに書かれた文字列のまま読み込みます。それ以外のソースでは型をソース側で固定してください (BigQuery や SQL なら `CAST(item_id AS STRING)`)。ID がどれも一致しないと、学習は `feature_axis_error` で中断します。
 
 学習後は、新規ユーザーの属性を `:recommend` の `user_features` として (新規アイテムの属性なら `:recommend-related` の `item_features` として) 送信すると、`404 UNKNOWN_USER` の代わりに実際の推薦が返ります。[サービング API — フィーチャーアウェアなコールドスタート](/2.2/ja/docs/serving-api#フィーチャーアウェアなコールドスタート) を参照してください。
 
-このセクションは任意です。指定しない場合は通常の iALS となり、未知のユーザーには `404` が返ります。
+このセクションは任意です。指定しない場合は通常の iALS となり、レシピに [`on_unknown_user: popular`](/2.2/ja/docs/recipe-reference#on-unknown-user) がなければ、未知のユーザーには `404` が返ります。
 
 ---
 

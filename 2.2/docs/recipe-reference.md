@@ -18,6 +18,7 @@ A recipe is a YAML file that defines what data to fetch, how to train, and where
 | `item_metadata` | object | no | Metadata joined into predict responses. |
 | `training` | object | yes | Algorithm and tuning settings. |
 | `output` | object | yes | Artifact path and versioning. |
+| `on_unknown_user` | string | no | `popular` or unset. See [`on_unknown_user`](#on-unknown-user). |
 
 `name` is validated at YAML load via the `^[A-Za-z0-9_-]{1,64}$` regex. The Recipe pydantic model uses `validate_assignment=True`, so any post-construction mutation of `name` re-runs the validator and raises `ValidationError` on illegal values. The helper `recotem.recipe.models.validate_for_filesystem(name)` is exported for callers who construct names programmatically without pydantic.
 
@@ -45,8 +46,10 @@ source:
 | `delimiter` | string | `","` | Passed straight to pandas `sep=`. Multi-character separators trigger pandas' Python parser (slower); a single character uses the C parser. CSV only. |
 | `encoding` | string | `"utf-8"` | Any encoding accepted by pandas. |
 | `header` | int | `0` | Row number of the header. |
-| `dtype` | map | `null` | Key = column name, value = pandas dtype string. |
+| `dtype` | map | `null` | Key = column name, value = pandas dtype string. Overrides the text default for id columns. |
 | `sha256` | string | optional (required when `path` is `http://` or `https://`) | 64-char lowercase hex; verified against the fetched bytes; mismatch raises `DataSourceError`. Checked at fetch time, so by `recotem train` and **not** by `recotem validate` — see [Where each `sha256` pin is checked](#where-each-sha256-pin-is-checked). |
+
+With `type: csv`, the `schema.user_column` and `schema.item_column` columns, and the `id_column` of a [feature table](#features), are read as the text in the file: `00001` stays `00001`. See [CSV — Id columns are read as text](./data-sources/csv#id-columns-are-read-as-text).
 
 For Parquet files use `type: parquet`. Only `path` and (optional) `sha256` are accepted — `delimiter`, `encoding`, `header`, and `dtype` are not valid keys on a parquet source and will fail recipe load.
 
@@ -63,6 +66,7 @@ source:
     start_date: "20260401"
     end_date: "20260507"
   project: my-gcp-project   # optional; falls back to ADC project
+  maximum_bytes_billed: 100000000000   # optional; fail the query above ~100 GB
 ```
 
 | Field | Type | Default | Notes |
@@ -70,6 +74,7 @@ source:
 | `query` | string | required | SQL. Trusted code — not env-expanded. Use `@param` for dynamic values. |
 | `query_parameters` | map | `{}` | BigQuery named parameters bound to `@name` placeholders. |
 | `project` | string | `null` | GCP project ID. Falls back to ADC ambient project. |
+| `maximum_bytes_billed` | int | `null` (no limit) | `>= 1`. BigQuery fails the training query instead of billing more than this. Must be written as a YAML integer: a quoted or `${...}`-expanded value is rejected. See [Cost and time limits](./data-sources/bigquery#cost-and-time-limits). |
 
 Install the extra: `pip install "recotem[bigquery]"`.
 
@@ -95,7 +100,7 @@ source:
 |-------|------|---------|-------|
 | `dsn_env` | string | required | Name of an env var matching `^RECOTEM_RECIPE_[A-Z0-9_]+$` containing the DSN. The DSN itself is never written to the recipe. Not env-expanded — the field holds the variable *name*, not a value. |
 | `query` | string | required | Raw SQL. Trusted code — not env-expanded. Use `:name` for dynamic values. |
-| `query_parameters` | map | `{}` | Named parameters bound via SQLAlchemy `text().bindparams(...)`. Values are used exactly as written — not env-expanded. Types: `str`, `int`, `float`, `bool`. |
+| `query_parameters` | map | `{}` | Named parameters bound via SQLAlchemy `text().bindparams(...)`. Values are used exactly as written — not env-expanded. Types: `str`, `int`, `float`, `bool`. On PostgreSQL, a `str` value can be compared with a `date` or `timestamp` column — see [Date and timestamp columns](./data-sources/sql#date-and-timestamp-columns-on-postgresql). |
 | `connect_timeout_seconds` | int | `10` | Valid range `[1, 60]`. |
 | `statement_timeout_seconds` | int | `300` | Valid range `[1, 1800]`. Per-dialect implementation — see [SQL source](./data-sources/sql#statement-timeouts). |
 
@@ -110,6 +115,7 @@ schema:
   user_column: user_id    # required
   item_column: item_id    # required
   time_column: ts         # required when split.scheme is time_user or time_global
+  weight_column: qty      # optional; weight of each interaction
 ```
 
 | Field | Type | Required | Notes |
@@ -118,6 +124,20 @@ schema:
 | `item_column` | string | yes | Column name in the fetched DataFrame. |
 | `time_column` | string | conditional | Required for `time_user` and `time_global` split schemes. |
 | `time_unit` | string | conditional | Required when `time_column` contains integer (numeric) values. One of `s`, `ms`, `us`, `ns`. Omitting this field for a numeric time column raises a `TrainingError` (`code: time_unit_required`) to avoid silent nanosecond interpretation of Unix timestamps. String and datetime columns are unaffected by this field. |
+| `weight_column` | string | no | Numeric column holding each interaction's weight. Must not name the user, item or time column. See [Interaction weights](#interaction-weights). |
+
+### Interaction weights
+
+Without `weight_column`, every `(user, item)` pair counts as 1. With it, the pair carries a weight — a purchase count, or a higher number for a purchase than for a view.
+
+- Every value must be a finite number greater than 0. A null, zero, negative, boolean, date or non-numeric value fails the run with exit 4 (`code: weight_column_invalid`). Filter or fill such rows in the source. Values are checked before deduplication.
+- [`cleansing.dedup`](#cleansing) keeps its meaning: `keep_first` / `keep_last` keep that row's weight, and `none` sums the weights of a repeated pair.
+- The search and the final refit train on the same weights. The held-out relevance used by the metric stays binary.
+- `IALS`, `CosineKNN`, `RP3beta`, `TopPop` and `TruncatedSVD` use the weights.
+- `BPRFM` ignores them. The run logs `weight_column_ignored_by_algorithm`, and a recipe whose only algorithm is `BPRFM` is rejected (exit 2).
+- `DenseSLIM` cannot be combined with `weight_column` (exit 2): large weights can crash the process inside scipy. Remove one of the two.
+
+The [`popular` fallback](#on-unknown-user) ranks items by distinct users and does not use weights. A server older than 2.2.0 rejects a recipe that carries `weight_column`.
 
 ---
 
@@ -150,7 +170,7 @@ A **completely empty** fetch is handled earlier and separately: a source that re
 |-------|-----------|
 | `keep_first` | Keep the first occurrence of each (user, item) pair. |
 | `keep_last` | Keep the last occurrence of each (user, item) pair by row order in the source DataFrame. |
-| `none` | No deduplication — every row is kept. The interaction matrix stays **binary** either way: duplicate `(user, item)` pairs are collapsed to a single 1 when the model is built, in both the search and the final refit, so `none` changes how many rows are scanned and what `data_stats.n_rows` reports, not what the model is trained on. If you want repeat interactions to carry weight, aggregate them in the source query into a column the recipe does not use as `user_column`/`item_column`; recotem has no confidence-weighting setting. |
+| `none` | No deduplication — every row is kept. Without [`schema.weight_column`](#interaction-weights) the interaction matrix stays **binary** either way: duplicate `(user, item)` pairs are collapsed to a single 1 when the model is built, in both the search and the final refit, so `none` changes how many rows are scanned and what `data_stats.n_rows` reports, not what the model is trained on. With `weight_column`, the weights of a repeated pair are summed. |
 
 `keep_first` / `keep_last` use the row order returned by the data source — they do **not** sort by `time_column`. If you need time-ordered deduplication, sort in the source query (BigQuery `ORDER BY ts`) or pre-sort the CSV before training.
 
@@ -164,14 +184,16 @@ item_metadata:
   path: gs://bucket/items.parquet
   fields: [title, category, image_url]   # non-empty allow-list
   on_field_missing: error  # error | null (default error)
+  # encoding: cp932        # type: csv only (default utf-8)
 ```
 
 | Field | Type | Default | Notes |
 |-------|------|---------|-------|
 | `type` | string | required | `csv` or `parquet`. |
 | `path` | string | required | See [Path rules](#path-rules). |
+| `encoding` | string | `utf-8` | Text encoding of a CSV file, e.g. `cp932`. Ignored for `parquet`. A server older than 2.2.0 rejects a recipe that carries it. |
 | `fields` | list[string] | required | Non-empty. Only listed fields are returned in recommendation responses. |
-| `on_field_missing` | string | `error` | What to do if a `fields` entry is absent in the file. `error` fails the model load (at startup the recipe registers as `loaded=false` with `last_load_error` set; on hot-swap the previous model keeps serving and the failure is surfaced via `/v1/health` and the `recotem_artifact_load_failures_total` metric); `null` fills the column with `null`. |
+| `on_field_missing` | string | `error` | What to do if a `fields` entry is absent in the file. `error` fails the model load (at startup the recipe registers as `loaded=false` with `last_load_error` set; on hot-swap the previous model keeps serving and the failure is surfaced via `/v1/health/details` and the `recotem_artifact_load_failures_total` metric); `null` fills the column with `null`. |
 | `sha256` | string | optional (required when `path` is `http://` or `https://`) | 64-char lowercase hex; verified against the fetched bytes; mismatch raises `DataSourceError`. Checked by `recotem validate` and at model load, and **not** by `recotem train` — see [Where each `sha256` pin is checked](#where-each-sha256-pin-is-checked). |
 | `item_id_column` | string | `"item_id"` | Column name in the metadata file that holds item identifiers. Override when your metadata file uses a different column name (e.g. `product_id`). Must be a non-empty, non-whitespace string. |
 
@@ -266,7 +288,7 @@ An interaction id that is absent from the feature table is not an error: it enco
 
 Two causes account for essentially all of these:
 
-- An **id dtype mismatch**: one side reads `1.0` while the other carries `"1"`. Pin the type at the source — `dtype: {item_id: str}` on a `csv` source (`dtype` is csv-only; on `bigquery` / `sql` cast in the query instead). A blank cell that makes pandas read an integer id column as `float64` is undone for you; a float column without one is left as it is, since its ids may really be `"1.0"`.
+- An **id dtype mismatch**: one side reads `1.0` while the other carries `"1"`. Pin the type at the source: on `bigquery` / `sql` cast in the query. A `csv` source already reads its id columns as text, so check what is written in the file — a `1.0` there stays `1.0`. On other sources, a blank cell that widens an integer id column to `float64` is undone for you; a float column without one is left as it is, since its ids may really be `"1.0"`.
 - An `id_column` naming a **wrong-but-existing column**, which passes the presence check at fetch time and fails only at encode time.
 
 Coverage is logged per side per phase as `feature_axis_coverage` (`side`, `matched`, `total`). See [Operations — recotem train exits 4 with feature_axis_error](./operations#recotem-train-exits-4-with-feature-axis-error).
@@ -393,7 +415,7 @@ training:
 | `split.scheme` | string | `random` | `random`, `time_global`, or `time_user`. See semantics below. |
 | `split.heldout_ratio` | float | `0.1` | Fraction of interactions held out. Must be in (0, 1). Applied **per user and floored**, so a user with fewer than `1 / heldout_ratio` distinct items contributes nothing — see [Per-user holdout depth](#per-user-holdout-depth). |
 | `split.test_user_ratio` | float | `1.0` | Fraction of users included in the test split. Must be in (0, 1]. |
-| `split.seed` | int | `42` | Random seed for the split (passed to irspack as `random_state`). **Not sufficient on its own for a reproducible run** — see [Reproducibility](#reproducibility). |
+| `split.seed` | int | `42` | Random seed for the split (passed to irspack as `random_state`). The same data gives the same holdout; see [Reproducibility](#reproducibility) for what can still vary. |
 
 ### How the parallelism numbers move with the catalogue
 
@@ -474,27 +496,13 @@ If a search produces no completed trials, training exits with code 4 and `"code"
 
 ### Reproducibility
 
-`split.seed` alone does **not** make a training run reproducible. Two `recotem train` invocations with the same recipe, the same data, and the same `split.seed` can still produce a different `best_score` and different `best_params`.
+Since 2.2.0, the same data and the same `split.seed` give the same held-out set and the same matrix row and column order in every process. Earlier releases also needed `PYTHONHASHSEED=0` for that; the split no longer depends on it.
 
-The cause is upstream, in irspack: its splitter derives the user and item ordering of the interaction matrix from a Python `set` of the id strings, and Python randomises string hashing per process. The `set` iteration order — and with it the row/column ordering of the matrix — therefore changes on every run, shifting which interactions land in the held-out set and how ranking ties are broken, regardless of `split.seed`. Recotem cannot fix this from its own side.
+A run can still differ from the previous one:
 
-Set `PYTHONHASHSEED=0` **before the interpreter starts** — it cannot be set from inside the process:
-
-```bash
-PYTHONHASHSEED=0 recotem train recipe.yaml
-```
-
-Measured across six of the seven supported algorithms **at `training.parallelism: 1`** (the default), adding `PYTHONHASHSEED=0` makes repeated runs agree exactly on `best_class`, `best_params` and the tuning metadata, with `best_score` agreeing to within 1 ULP. Without it, `best_score` has been observed to move by ~3% between runs, and `best_params` can select a different configuration entirely.
-
-::: danger On a marginal dataset this flips the run between success and a hard failure
-When the held-out set is small enough that a single interaction decides the metric, hash-dependent tie-breaking can drive every trial to a score of exactly 0.0, which aborts with exit **4** and `"code": "zero_score"`. Measured on 400 users with one held-out interaction in total, ten consecutive runs of the same recipe, the same file and the same `split.seed: 42` exited `4 4 4 4 4 4 0 0 4 4`; five runs under `PYTHONHASHSEED=0` were stable. To a nightly CronJob that reads as an unexplained flaky training failure.
-
-Pinning the hash seed makes the outcome *deterministic*, not necessarily *successful* — a marginal held-out set stays marginal. The real fix is a held-out set with room in it: raise `split.heldout_ratio`, or deepen per-user histories (see [Per-user holdout depth](#per-user-holdout-depth)).
-:::
-
-**`PYTHONHASHSEED=0` does not make a run reproducible at `parallelism > 1`.** Optuna schedules concurrent trials nondeterministically, so each worker samples against a different set of already-completed trials from one run to the next. Measured on one recipe and one dataset, three runs at `parallelism: 1` returned an identical `best_score`, while three runs at `parallelism: 4` spread about 4%. If you need a reproducible search, keep `parallelism` at its default of `1`; if you need throughput more than reproducibility, raise it and treat `best_score` as a sample rather than a fixed value.
-
-Inside a container, pass the variable in at run time (`docker run -e PYTHONHASHSEED=0 …`, or a `PYTHONHASHSEED` entry in the Pod spec's `env:`) rather than relying on the image default.
+- Scores can differ in the last digits because of threading.
+- Row order matters under `random` and `time_user` when `split.test_user_ratio` is below `1`, and when timestamps are tied. If your source does not return rows in a stable order, sort in the query (`ORDER BY`).
+- At `parallelism > 1`, Optuna schedules concurrent trials nondeterministically, so each worker samples against a different set of already-completed trials from one run to the next. Measured on one recipe and one dataset, three runs at `parallelism: 1` returned an identical `best_score`, while three runs at `parallelism: 4` spread about 4%. If you need a reproducible search, keep `parallelism` at its default of `1`.
 
 Reproducibility of the *search* is a separate axis from the artifact bytes: the header records `trained_at`, so two runs never produce byte-identical files even when the model is identical.
 
@@ -519,6 +527,25 @@ output:
 |------|-----------|
 | `always_overwrite` | Writes directly to `<path>`. |
 | `append_sha` | Writes to `<path>.<sha8>.recotem`, then atomically updates a pointer file at `<path>`. The server reads through the pointer. |
+
+---
+
+## `on_unknown_user`
+
+A top-level key, not part of any block:
+
+```yaml
+on_unknown_user: popular
+```
+
+| Value | Behaviour of `:recommend` / `:batch-recommend` for a `user_id` absent from training |
+|---|---|
+| unset (default) | `404 UNKNOWN_USER` |
+| `popular` | The most popular items, marked `"fallback": "popular"` |
+
+See [Serving API — Popular items for unknown users](./serving-api#popular-items-for-unknown-users) for the ranking and precedence rules.
+
+The key only affects serving, so it is not part of `recipe_hash` and needs no retrain by itself. It is read when a model is loaded: an edit takes effect at the next retrain or `serve` restart. A server older than 2.2.0 rejects a recipe that carries it, so upgrade `serve` first.
 
 ---
 

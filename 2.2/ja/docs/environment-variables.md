@@ -56,7 +56,7 @@ description: "Recotem のすべての RECOTEM_* 環境変数リファレンス�
 :::
 
 ::: tip ヒント — `RECOTEM_MAX_BODY_BYTES` とバッチ動詞
-デフォルトの 128 MiB は、スキーマ上有効な最大の*単一動詞*のボディ (`:recommend-related` はコールドスタートのフィーチャーマッピングを最大まで埋めて約 52 MiB) は通しますが、最大の*バッチ*のボディは意図的に通しません。`:batch-recommend` は約 196 MiB、`:batch-recommend-related` は約 13 GiB (後者は 2 GiB のクランプさえ超えます) に達します。これらは `413` で拒否されます。実際にそれほど大きなバッチを送信するオペレーターは上限を引き上げる必要があります。
+デフォルトの 128 MiB は、スキーマ上有効な最大の*単一動詞*のボディ (`:recommend-related` はコールドスタートのフィーチャーマッピングを最大まで埋めて約 52 MiB) は通しますが、最大の*バッチ*のボディは意図的に通しません。`:batch-recommend` は約 196 MiB、`:batch-recommend-related` は約 13 GiB (後者は 2 GiB のクランプさえ超えます) に達します。これらは `413` で拒否されます。この数値は `candidate_items` の追加前に測定したもので、最大のボディはこれより大きくなります。実際にそれほど大きなバッチを送信するオペレーターは上限を引き上げる必要があります。
 :::
 
 ## HTTP フェッチャー
@@ -105,11 +105,12 @@ description: "Recotem のすべての RECOTEM_* 環境変数リファレンス�
 
 ## データソース
 
-これらの変数は特定のデータソースの動作を調整します。`recotem train` のみが、対応するソースが使用されたときのみ読み取ります。詳細は [データソース](./recipe-reference#source) リファレンスを参照してください。
+これらの変数は特定のデータソースの動作を調整します。`recotem train` (記載がある場合は `recotem validate` も) が、対応するソースが使用されたときのみ読み取ります。詳細は [データソース](./recipe-reference#source) リファレンスを参照してください。
 
 | 変数 | デフォルト | スコープ | クランプ | 説明 |
 |---|---|---|---|---|
 | `RECOTEM_BQ_REQUIRE_STORAGE_API` | (未設定) | train | — | 真値: `1`、`true`、`yes`、`on`。設定すると、BigQuery Storage Read API が失敗した場合 (例: `bigquery.readSessions.create` IAM 権限の欠落) に BigQuery ソースがより遅い REST API にサイレントフォールバックするのではなく、`DataSourceError` (終了コード 3) を発生させる。スループット低下を受け入れるのではなく IAM のギャップを表面化させるために使用する。 |
+| `RECOTEM_BQ_TIMEOUT_SECONDS` | (未設定) | train | 最大 86400 | BigQuery の 1 回の待ち (ジョブの投入、クエリの実行、REST の結果 1 ページ) にかけてよい時間。`train` と `validate` のドライランに適用される。未設定、`0`、負の値の場合はクライアントライブラリ自身の期限のままになり、10 分以上リトライすることがある。対象外の範囲は [BigQuery — コストと時間の上限](./data-sources/bigquery#コストと時間の上限) を参照。 |
 | `RECOTEM_MAX_SQL_ROWS` | `50_000_000` | train | [1_000, 500_000_000] | SQL データソースが返す行数のハードキャップ。上限を超えると `DataSourceError` (終了コード 3) を発生させる。**行数**をキャップするのであって、DataFrame の常駐メモリではない — [SQL ソース — メモリバウンドの注意点](./data-sources/sql#備考) を参照。 |
 | `RECOTEM_SQL_ALLOW_PRIVATE` | (未設定) | train | — | 真値: `1`、`true`、`yes`、`on`。SQL ソースがプライベート / ループバックの DSN ホストを受け入れるオプトイン (デフォルトは SSRF 対策のため拒否)。あらゆるドライバルーティング形式 (netloc、`?host=`、`?hostaddr=`、`?service=`、`?unix_socket=`、絶対パスホスト、ホスト情報のないネットワーク DSN) をカバー — このフラグなしでは全てデフォルトで拒否される。各プローブ / フェッチ前の DNS リバインディング再チェックも無効化される — オプトインはホストをエンドツーエンドで信頼することを意味する。 |
 

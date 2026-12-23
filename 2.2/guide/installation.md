@@ -5,13 +5,15 @@ description: Install Recotem via pip or Docker, generate keys, and verify the se
 
 # Installation
 
-Recotem requires **Python 3.12 or newer**. There are two ways to install it: as a Python package or as a Docker image. Both give you exactly the same CLI and behaviour.
+Recotem supports **Python 3.12 to 3.15**. There are two ways to install it: as a Python package or as a Docker image. Both give you exactly the same CLI and behaviour.
 
 ## Option A — pip
 
 ```bash
 pip install recotem
 ```
+
+2.2.0 raises two minimum versions, which matters if your environment pins these packages: `uvicorn>=0.50`, and `sqlalchemy>=2.0.42` for the `postgres`, `mysql` and `sqlite` extras.
 
 ::: warning `pip install recotem` cannot complete on every platform
 Recotem depends on irspack, which publishes wheels only for **Linux on x86-64 or arm64** (glibc or musl), **macOS on Apple Silicon**, and **Windows on x86-64** — and ships **no source distribution**. On **macOS on Intel** and on **Windows on arm64** there is nothing for pip to install and nothing to build from, so the command fails with:
@@ -53,7 +55,7 @@ Extras can be combined: `pip install "recotem[s3,metrics]"`.
 ::: warning `BPRFM` needs its extra
 irspack gates `BPRFMRecommender` behind the separately installed `lightfm` package and drops the class from its exports when that import fails. Listing `BPRFM` in `training.algorithms` without the `bprfm` extra makes both `recotem validate` and `recotem train` exit **4** with `irspack does not know recommender class 'BPRFMRecommender'`, before any data is fetched. The official Docker image already includes it. One serving limitation comes with it: a recipe whose search winner is BPRFM cannot answer `:recommend-related` or `:batch-recommend-related`, which return `501 RELATED_NOT_SUPPORTED` (see [Serving API](/2.2/docs/serving-api#post-v1-recipes-name-recommend-related)).
 
-The dependency is [`lightfm-next`](https://pypi.org/project/lightfm-next/), a maintained fork that installs the same `lightfm` module — upstream `lightfm` has shipped no release since 1.17 and does not build on Python 3.12. Two caveats: it publishes no linux/aarch64 wheel, so on arm64 `pip install "recotem[bprfm]"` builds it from source and needs a C compiler (the published image is unaffected, having compiled it at build time on both architectures); and on macOS it is built without OpenMP, so BPRFM training there is single-threaded.
+The dependency is [`lightfm-next`](https://pypi.org/project/lightfm-next/), a maintained fork that installs the same `lightfm` module — upstream `lightfm` has shipped no release since 1.17 and does not build on Python 3.12. Two caveats: it publishes no linux/aarch64 wheel, so on arm64 `pip install "recotem[bprfm]"` builds it from source and needs a C compiler (the published image is unaffected, having compiled it at build time on both architectures); and on macOS it is built without OpenMP, so BPRFM training there is single-threaded. Its 1.19.0 release also has no wheel for Python 3.14 or 3.15, so pip builds it from source there too.
 :::
 
 ## Option B — Docker

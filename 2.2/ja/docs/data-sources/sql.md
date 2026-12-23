@@ -80,6 +80,10 @@ PyMySQL)。recotem はこうした DSN を接続前に拒否し、ドライバ�
 示します。`postgres://` は無条件に拒否されます — SQLAlchemy 2.x がこのダイアレクト
 エイリアスを削除したため、どんなサフィックスでも救済できません。
 
+SQLAlchemy 2.1 ではこの既定の 1 つが変わり、素の `postgresql://` は psycopg v3
+を選ぶため受け付けられます。2.0 と 2.1 のどちらでも動くように、引き続き
+`postgresql+psycopg://` と書いてください。
+
 ## パラメータバインド
 
 実行間で変動する値には SQLAlchemy の名前付きバインドパラメータ (`:name`) を使用してください。`query` に Python の文字列フォーマットや `${...}` 展開を使用**しないでください** — 後者は SQL インジェクションを防ぐために明示的にブロックされています。
@@ -107,6 +111,12 @@ source:
 
 実行ごとに動かしたい期間は SQL 側で表現してください — `WHERE ts >= CURRENT_DATE - INTERVAL '90 days'` (PostgreSQL)、`WHERE ts >= CURRENT_DATE - INTERVAL 90 DAY` (MySQL / MariaDB)、`WHERE ts >= date('now', '-90 days')` (SQLite) — または `recotem train` を呼ぶ前にテンプレートからレシピを生成してください。`${RECOTEM_RECIPE_*}` は `source.path`、`output.path`、`item_metadata.path` では**展開されます**。展開されないのは `query`、`query_parameters`、`dsn_env` だけです。
 :::
+
+### PostgreSQL の日付型カラム
+
+上の `WHERE ts >= :since` のように、`str` のパラメータを `date`、`timestamp`、`timestamptz` のカラムと比較できます。レシピの値は引用符で囲んでください。引用符なしの `2026-04-01` は YAML の日付になり、パラメータの型として対応していません。
+
+SQLAlchemy は `str` を `VARCHAR` として送りますが、PostgreSQL はこれらの型との比較を受け付けません (SQLSTATE `42883`、`COALESCE` / `CASE` の中では `42804`)。どちらかのエラーが返ると、Recotem は文字列パラメータの型をサーバーに任せてクエリをもう一度だけ実行し、`sql_query_retry_untyped_parameters` を記録します。1 回目で成功するクエリには影響しません。2.2.0 より前はこうした比較が失敗し、`CAST(:since AS timestamp)` のようなキャストが必要でした。
 
 ## 読み取り専用の強制
 
