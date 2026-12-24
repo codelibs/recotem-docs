@@ -274,10 +274,11 @@ no signal for a recommender to find: the reported `best_score` is noise
 around zero and says nothing about model quality. That matters operationally,
 because training exits 4 with `code: zero_score` when the best trial scores
 *exactly* 0.0. With a small synthetic dataset that is a real possibility — at
-`n_users: 50` / `n_rows: 500` roughly one run in thirty landed on 0.0,
-varying between otherwise identical runs because `split.seed` does not
-control the id ordering irspack derives the held-out set from — the *size* of
-the held-out set is fixed, but *which* interactions land in it is not. The
+`n_users: 50` / `n_rows: 500` roughly one run in thirty landed on 0.0 before
+2.2.0, when *which* interactions were held out varied between otherwise
+identical runs. The split is now
+[reproducible](./recipe-reference#reproducibility), but a small dataset can
+still give a held-out set with no hit at all. The
 counts above put 511 interactions in the held-out set instead of 31, which
 makes an all-miss evaluation vanishingly unlikely. Shrink them and the
 walkthrough becomes intermittently red for reasons that have nothing to do

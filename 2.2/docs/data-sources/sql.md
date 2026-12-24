@@ -79,6 +79,10 @@ extra ships PyMySQL). Recotem refuses such a DSN up front, naming the driver
 and the spelling to use. `postgres://` is refused outright — SQLAlchemy 2.x
 removed that dialect alias, so no suffix can rescue it.
 
+SQLAlchemy 2.1 changes one of these defaults: there a bare `postgresql://`
+selects psycopg v3 and is accepted. Keep writing `postgresql+psycopg://`, which
+works on 2.0 and 2.1 alike.
+
 ## Parameter binding
 
 Use SQLAlchemy named bind parameters (`:name`) for any value that varies between runs. Do **not** use Python string formatting or `${...}` expansion in `query` — the latter is explicitly blocked to foreclose SQL injection.
@@ -106,6 +110,12 @@ What that produces is not always loud. Against a text date column, `ts >= '${REC
 
 For a window that moves with each run, express it in the SQL — `WHERE ts >= CURRENT_DATE - INTERVAL '90 days'` (PostgreSQL), `WHERE ts >= CURRENT_DATE - INTERVAL 90 DAY` (MySQL / MariaDB), `WHERE ts >= date('now', '-90 days')` (SQLite) — or render the recipe from a template before calling `recotem train`. `${RECOTEM_RECIPE_*}` **is** expanded in `source.path`, `output.path`, and `item_metadata.path`; only `query`, `query_parameters`, and `dsn_env` are withheld.
 :::
+
+### Date and timestamp columns on PostgreSQL
+
+A `str` parameter can be compared with a `date`, `timestamp` or `timestamptz` column, as in `WHERE ts >= :since` above. Quote the value in the recipe: an unquoted `2026-04-01` is a YAML date, which is not a supported parameter type.
+
+SQLAlchemy sends a `str` as `VARCHAR`, which PostgreSQL will not compare with those types (SQLSTATE `42883`, or `42804` inside `COALESCE` / `CASE`). On either error Recotem runs the query once more, leaving the type of the string parameters to the server, and logs `sql_query_retry_untyped_parameters`. Queries that succeed the first time are not affected. Before 2.2.0 these comparisons failed, and needed a cast such as `CAST(:since AS timestamp)`.
 
 ## Read-only enforcement
 

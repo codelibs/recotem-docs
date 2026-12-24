@@ -59,6 +59,7 @@ source:
   query_parameters:        # optional
     key: value
   project: my-gcp-project  # optional; falls back to ADC ambient project
+  maximum_bytes_billed: 100000000000  # optional; see Cost and time limits
 ```
 
 ## Parameter binding
@@ -91,6 +92,10 @@ Parameter types are inferred from the Python type of the value:
 `bool` is checked before `int` (so YAML `true` does not become `INT64 1`). Lists, dicts, `null`, dates, and timestamps are **not** supported and raise `DataSourceError` whenever the parameter dispatcher runs — that means both at `recotem validate` (via `probe()`) and at fetch time. Encode dates as `STRING` (e.g. `"2026-04-01"`) and parse them in SQL with `PARSE_DATE`, or compute date ranges in SQL via `CURRENT_DATE()` / `DATE_SUB()` (see the GA4 example below).
 
 YAML quoting matters: `lookback_days: 30` is `INT64`, `lookback_days: "30"` is `STRING`. Mismatching the SQL parameter type fails the dry-run with a `Query parameter '@lookback_days' has type STRING which differs from declared type INT64`-style message.
+
+## ID column types
+
+IDs are matched as text. A `NUMERIC` ID is written with its decimals (`507.000000000`) and a `FLOAT64` ID as `533.0`, so requests for `507` or `533` return 404. Cast such columns in the query, for example `CAST(item_id AS INT64) AS item_id`, or to `STRING` if the values are not whole numbers.
 
 ## GA4 events_* pattern
 
@@ -195,6 +200,42 @@ curl -X POST http://localhost:8080/v1/recipes/{name}:recommend \
 
 See the [Serving API](../serving-api) reference for full request/response shapes and the [Operations](../operations) guide for API-key configuration.
 
+## Cost and time limits
+
+### `maximum_bytes_billed`
+
+`source.maximum_bytes_billed` caps what one training query may bill. It is set on the query job, so BigQuery fails the query instead of billing more than the limit, and `recotem train` exits 3.
+
+```yaml
+source:
+  type: bigquery
+  query: |
+    SELECT user_id, item_id, ts FROM `proj.dataset.events`
+  maximum_bytes_billed: 100000000000   # ~100 GB
+```
+
+- Write it as a YAML integer, `1` or more. A quoted value, a float or a `${...}` expansion is rejected.
+- The limit is per query job, not per run. A `features.*.source` of type `bigquery` runs its own query and takes its own limit.
+- `recotem validate` (a dry run, not billed) and `recotem serve` are not affected.
+- It is left out of `recipe_hash`, so adding or changing it needs no retrain.
+- A server older than 2.2.0 rejects a recipe that carries it. Upgrade `serve` before adding it to a recipe in a shared recipes directory.
+
+### `RECOTEM_BQ_TIMEOUT_SECONDS`
+
+Against a persistent `500` or `rateLimitExceeded`, the BigQuery client library can retry for 10 minutes or more, and `train` or `validate` waits with it. Set this environment variable to bound job submission, query execution and each REST result page:
+
+```bash
+export RECOTEM_BQ_TIMEOUT_SECONDS=600
+```
+
+It is opt-in: unset, `0` or a negative value leaves the library's deadlines in force, and the maximum is `86400`. While it is in effect, a failed job is not resubmitted.
+
+It is not a hard upper bound on the run:
+
+- The client library waits at least 120 seconds on each request for query results, so a smaller value may not be honoured.
+- The Storage Read API download keeps its own deadlines.
+- A query that runs out of time is **not cancelled**. `train` exits 3, and the job keeps running in BigQuery until it finishes or you cancel it. Use `maximum_bytes_billed` to bound cost.
+
 ## Errors and exit codes
 
 | Error | Exit | Message pattern |
@@ -202,7 +243,9 @@ See the [Serving API](../serving-api) reference for full request/response shapes
 | ADC credentials not found | 3 | `DataSourceError: Could not obtain credentials. Run 'gcloud auth application-default login' or set GOOGLE_APPLICATION_CREDENTIALS.` |
 | Permission denied on dataset | 3 | `DataSourceError: Access Denied: Dataset my-project:analytics_123456789` |
 | Query syntax error | 3 | `DataSourceError: Syntax error: ...` |
-| `schema` column missing from query result | 1 | Unhandled error (`code: internal_error`). The BigQuery source does not validate columns — a `SELECT` alias that does not match `schema` surfaces downstream during cleansing, not as a `RecipeError`. |
+| `maximum_bytes_billed` exceeded | 3 | `DataSourceError: BigQuery query ... failed: ...` with BigQuery's reason |
+| `RECOTEM_BQ_TIMEOUT_SECONDS` exceeded while the query runs | 3 | `DataSourceError: BigQuery query execution failed: not finished within RECOTEM_BQ_TIMEOUT_SECONDS=<n>; the job was not cancelled` |
+| `schema` column missing from query result | 3 | `DataSourceError: schema column(s) [...] not found in the fetched data for recipe '<name>'; available columns: [...]`. The BigQuery source does not validate columns itself; the check runs after the fetch. |
 | Extra not installed | 3 | `DataSourceError: google-cloud-bigquery is required for BigQuerySource` (or `db-dtypes is required for BigQuerySource`) |
 
 All BigQuery exceptions are wrapped in `DataSourceError` and produce exit 3. The full BigQuery error message is included in the stderr JSON line.
@@ -236,6 +279,6 @@ Use this setting when the service account is expected to hold `bigquery.readSess
 ## Notes
 
 - `recotem validate recipes/my_recipe.yaml` probes ADC authentication and submits the query as a BigQuery dry-run job (`use_query_cache=False`) before any training starts. Dry-run jobs are not billed and do not execute the query. The dry-run also validates `query_parameters` types — invalid types surface here rather than at fetch.
-- The dry-run does **not** expose its `total_bytes_processed` estimate to the user. Recotem also does not set `maximum_bytes_billed`, so a runaway query is bounded only by your project's BigQuery quotas. Add `--maximum-bytes-billed`-style guard rails at the GCP project level if cost runaway is a concern.
+- The dry-run does **not** expose its `total_bytes_processed` estimate to the user. Without [`source.maximum_bytes_billed`](#cost-and-time-limits), a runaway query is bounded only by your project's BigQuery quotas.
 - Query results are streamed via the Storage Read API when available. Very large result sets (> 10 M rows) should be pre-aggregated in your data warehouse before handing off to Recotem.
 - `GOOGLE_*` and `GCP_*` env vars are blacklisted from recipe `${...}` expansion (case-insensitive). Cloud credentials must come from ADC, not from the recipe file. `source.query` and `source.query_parameters` are unconditionally exempt from `${...}` expansion regardless of variable name.

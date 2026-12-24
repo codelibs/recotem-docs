@@ -163,11 +163,11 @@ Declare `item`, `user`, or both. Each column gets one of three encodings:
 Two things to get right the first time:
 
 - **`training.algorithms` must include `IALS`.** It is the only feature-capable algorithm today; a `features:` block without it is rejected at recipe load.
-- **`id_column` values must match your interaction ids as strings.** `1` matches `"1"`, but `1.0` does not. A single blank cell makes pandas read an integer id column as `float64`, which turns every id into `1.0` and aborts training with `feature_axis_error`. Pin the type at the source — `dtype: {item_id: str}` on a CSV, `CAST(item_id AS STRING)` on BigQuery or SQL.
+- **`id_column` values must match your interaction ids as strings.** `1` matches `"1"`, but `1.0` does not. A CSV source reads id columns as the text in the file. Elsewhere, pin the type at the source (`CAST(item_id AS STRING)` on BigQuery or SQL): ids that match nowhere abort training with `feature_axis_error`.
 
 Once trained, send the new user's attributes as `user_features` on `:recommend` (or a new item's as `item_features` on `:recommend-related`) and you get real recommendations instead of a `404 UNKNOWN_USER`. See [Serving API — Feature-aware cold start](/2.2/docs/serving-api#feature-aware-cold-start).
 
-This section is optional. Without it, you get plain iALS and unknown users get a `404`.
+This section is optional. Without it, you get plain iALS and unknown users get a `404`, unless the recipe sets [`on_unknown_user: popular`](/2.2/docs/recipe-reference#on-unknown-user).
 
 ---
 

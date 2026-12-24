@@ -41,7 +41,7 @@ source:
 | `delimiter` | string | `","` | Passed straight to pandas `sep=`. Multi-character values switch pandas to its slower Python parser. |
 | `encoding` | string | `"utf-8"` | Any encoding accepted by pandas. |
 | `header` | int | `0` | Row number containing column names. |
-| `dtype` | map | `null` | Explicit column type overrides. |
+| `dtype` | map | `null` | Explicit column type overrides. Id columns are [read as text](#id-columns-are-read-as-text) without it. |
 
 Compressed files (`.gz`, `.bz2`, `.zip`, `.xz`) are decompressed transparently.
 
@@ -207,17 +207,26 @@ file at fetch time — there is no caching. Conversely, the running
 artifact, so source-file mutation has no effect on a deployed model
 until the next train run.
 
+## Id columns are read as text
+
+The `csv` source reads `schema.user_column`, `schema.item_column` and the `id_column` of a [feature table](../recipe-reference#features) as the text in the file. `00001` stays `00001`, `+5` keeps its sign, and `1e3` or `TRUE` stay as written. Whitespace around a number is stripped, and a blank cell is still null. No `dtype` entry is needed for ids.
+
+::: warning Changed in 2.2.0
+Earlier releases let pandas infer the type, so `00001` became `1`. See [Upgrading](../upgrading#csv-id-columns-are-read-as-text) before retraining a model whose ids look like numbers.
+:::
+
+This applies to CSV only. Parquet, SQL and BigQuery ids keep the type the source gives them.
+
 ## dtype overrides
 
-By default, user and item ID columns are read as whatever type pandas infers. If your IDs look like integers (`1234`, `5678`) but you want them treated as strings, add explicit overrides:
+Other columns are read as whatever type pandas infers. Override where that is wrong, for example a numeric-looking [feature column](../recipe-reference#features):
 
 ```yaml
 dtype:
-  user_id: str
-  item_id: str
+  year: str
 ```
 
-This ensures consistent string-coercion between training and serving. Recotem string-coerces both columns internally after load, but setting `dtype: str` avoids pandas misparse of leading-zero IDs like `"0042"`.
+An explicit `dtype` also wins for an id column, so `dtype: {user_id: int64}` restores the earlier parsing (`00001` → `1`). `int64` cannot hold blank cells, so it fails on a column that has them.
 
 `dtype` keys that do not match a column in the CSV are silently ignored by pandas — typos will not raise. Confirm dtypes by re-reading a few rows manually if the parse looks off.
 
@@ -251,3 +260,13 @@ source:
 ```
 
 Accepted values are any encoding name recognised by Python's `codecs` module: `utf-8`, `utf-8-sig` (UTF-8 with BOM), `latin-1`, `cp932`, `iso-8859-1`, etc.
+
+`source.encoding` applies to that source only. An item metadata CSV has its own key, [`item_metadata.encoding`](../recipe-reference#item-metadata):
+
+```yaml
+item_metadata:
+  type: csv
+  path: ./data/items.csv
+  encoding: cp932
+  fields: [title]
+```

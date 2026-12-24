@@ -41,7 +41,7 @@ source:
 | `delimiter` | string | `","` | pandas の `sep=` にそのまま渡されます。複数文字の値は pandas の低速な Python パーサーに切り替えます。 |
 | `encoding` | string | `"utf-8"` | pandas が受け付けるエンコーディング。 |
 | `header` | int | `0` | カラム名を含む行番号。 |
-| `dtype` | map | `null` | 明示的なカラム型の上書き。 |
+| `dtype` | map | `null` | 明示的なカラム型の上書き。指定がない ID カラムは[文字列として読み込まれます](#id-カラムは文字列として読み込まれます)。 |
 
 圧縮ファイル (`.gz`、`.bz2`、`.zip`、`.xz`) は透過的に解凍されます。
 
@@ -127,17 +127,26 @@ curl -sL <url> | shasum -a 256
 
 `source.path` のシンボリックリンクは暗黙的に追跡されます (解決チェックなし。シンボリックリンクエスケープガードは `RECOTEM_ARTIFACT_ROOT` 配下の `output.path` にのみ適用されます)。`recotem validate` と `recotem train` の間に基底のファイルが置き換えられた場合、学習は取得時に単純に新しいファイルを再読み込みします — キャッシュはありません。一方、実行中の `recotem serve` プロセスは `source.path` を再読み込みしません。アーティファクトのみを読み込むため、ソースファイルの変更は次の学習実行まで配信モデルに影響しません。
 
+## ID カラムは文字列として読み込まれます
+
+`csv` ソースは `schema.user_column`、`schema.item_column`、[フィーチャーテーブル](../recipe-reference#features)の `id_column` を、ファイルに書かれた文字列のまま読み込みます。`00001` は `00001` のまま、`+5` の符号も保たれ、`1e3` や `TRUE` も書かれたとおりになります。数値の前後の空白は取り除かれ、空セルはこれまでどおり null です。ID のために `dtype` を指定する必要はありません。
+
+::: warning 2.2.0 で変わりました
+以前のリリースは pandas の型推論に任せていたため、`00001` は `1` になりました。ID が数値のように見えるモデルを再学習する前に、[アップグレード](../upgrading#csv-の-id-カラムは文字列として読み込まれます)を参照してください。
+:::
+
+対象は CSV だけです。Parquet、SQL、BigQuery の ID はソースが返す型のままです。
+
 ## dtype の上書き
 
-デフォルトでは、ユーザーとアイテムの ID カラムは pandas が推論した型で読み込まれます。ID が整数のように見える場合 (`1234`、`5678`) でも文字列として扱いたい場合は、明示的な上書きを追加してください:
+それ以外のカラムは pandas が推論した型で読み込まれます。推論が合わない場合は上書きしてください。たとえば数値のように見える[フィーチャーカラム](../recipe-reference#features)です。
 
 ```yaml
 dtype:
-  user_id: str
-  item_id: str
+  year: str
 ```
 
-これにより学習と配信の間で一貫した文字列への型変換が保証されます。Recotem はロード後に両カラムを内部的に文字列に型変換しますが、`dtype: str` を設定することで `"0042"` のような先頭ゼロの ID の pandas による誤パースを防ぎます。
+明示した `dtype` は ID カラムにも優先されるため、`dtype: {user_id: int64}` で以前の解釈 (`00001` → `1`) に戻せます。`int64` は空セルを保持できないため、空セルのあるカラムでは失敗します。
 
 CSV のカラムと一致しない `dtype` キーは pandas によって暗黙的に無視されます — タイプミスはエラーになりません。パースが不正に見える場合は、数行を手動で再読み込みして dtype を確認してください。
 
@@ -171,3 +180,13 @@ source:
 ```
 
 指定できる値は Python の `codecs` モジュールが認識するエンコーディング名です: `utf-8`、`utf-8-sig` (BOM 付き UTF-8)、`latin-1`、`cp932`、`iso-8859-1` など。
+
+`source.encoding` はそのソースにだけ適用されます。アイテムメタデータの CSV には専用のキー [`item_metadata.encoding`](../recipe-reference#item-metadata) があります。
+
+```yaml
+item_metadata:
+  type: csv
+  path: ./data/items.csv
+  encoding: cp932
+  fields: [title]
+```

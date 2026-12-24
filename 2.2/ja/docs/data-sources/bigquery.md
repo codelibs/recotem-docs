@@ -59,6 +59,7 @@ source:
   query_parameters:        # optional
     key: value
   project: my-gcp-project  # optional; falls back to ADC ambient project
+  maximum_bytes_billed: 100000000000  # optional; see Cost and time limits
 ```
 
 ## パラメータバインド
@@ -91,6 +92,10 @@ source:
 `bool` は `int` より先にチェックされます (YAML の `true` が `INT64 1` にならないようにするため)。リスト、dict、`null`、日付、タイムスタンプは**サポートされていません**。パラメータディスパッチャーが実行されるたびに `DataSourceError` が発生します。つまり `recotem validate` (`probe()` 経由) と取得時の両方で発生します。日付は `STRING` としてエンコードし (例: `"2026-04-01"`)、SQL で `PARSE_DATE` でパースするか、SQL で `CURRENT_DATE()` / `DATE_SUB()` を使って日付範囲を計算してください (下記の GA4 の例を参照)。
 
 YAML のクォートは重要です: `lookback_days: 30` は `INT64`、`lookback_days: "30"` は `STRING`。SQL のパラメータ型と不一致の場合、ドライランが `Query parameter '@lookback_days' has type STRING which differs from declared type INT64` のようなメッセージで失敗します。
+
+## ID カラムの型
+
+ID は文字列として照合されます。`NUMERIC` の ID は小数部付き (`507.000000000`)、`FLOAT64` の ID は `533.0` になるため、`507` や `533` へのリクエストは 404 になります。このようなカラムはクエリ内でキャストしてください。例: `CAST(item_id AS INT64) AS item_id`。整数でない値の場合は `STRING` にキャストします。
 
 ## GA4 events_* パターン
 
@@ -195,6 +200,42 @@ curl -X POST http://localhost:8080/v1/recipes/{name}:recommend \
 
 リクエスト / レスポンスの完全な形式は [Serving API](../serving-api) リファレンスを、API キーの設定は [運用](../operations) ガイドを参照してください。
 
+## コストと時間の上限
+
+### `maximum_bytes_billed`
+
+`source.maximum_bytes_billed` は、学習クエリ 1 回の課金量の上限です。クエリジョブに設定されるため、BigQuery は上限を超えて課金する代わりにクエリを失敗させ、`recotem train` は終了コード 3 で終了します。
+
+```yaml
+source:
+  type: bigquery
+  query: |
+    SELECT user_id, item_id, ts FROM `proj.dataset.events`
+  maximum_bytes_billed: 100000000000   # ~100 GB
+```
+
+- `1` 以上の YAML の整数で指定します。引用符付きの値、小数、`${...}` の展開は拒否されます。
+- 上限は実行単位ではなくクエリジョブ単位です。`bigquery` の `features.*.source` は別のクエリを実行し、それぞれに上限を指定します。
+- `recotem validate` (課金されないドライラン) と `recotem serve` には影響しません。
+- `recipe_hash` に含まれないため、追加や変更で再学習は必要ありません。
+- 2.2.0 より古いサーバーはこのキーを含むレシピを拒否します。共有するレシピディレクトリのレシピに追加する前に、`serve` をアップグレードしてください。
+
+### `RECOTEM_BQ_TIMEOUT_SECONDS`
+
+`500` や `rateLimitExceeded` が続くと、BigQuery クライアントライブラリは 10 分以上リトライすることがあり、`train` や `validate` はその間待ち続けます。この環境変数を設定すると、ジョブの投入、クエリの実行、REST の結果 1 ページごとの待ちに上限がかかります。
+
+```bash
+export RECOTEM_BQ_TIMEOUT_SECONDS=600
+```
+
+指定した場合だけ有効です。未設定、`0`、負の値ならライブラリの期限のままで、最大値は `86400` です。有効な間は、失敗したジョブは再投入されません。
+
+実行全体の厳密な上限ではありません。
+
+- クライアントライブラリはクエリ結果の 1 回のリクエストにつき少なくとも 120 秒待つため、これより小さい値は守られないことがあります。
+- Storage Read API のダウンロードは独自の期限を持ちます。
+- 時間切れになったクエリは**キャンセルされません**。`train` は終了コード 3 で終了し、ジョブは完了するかキャンセルするまで BigQuery で実行され続けます。コストを抑えるには `maximum_bytes_billed` を使ってください。
+
 ## エラーと終了コード
 
 | エラー | 終了コード | メッセージパターン |
@@ -202,7 +243,9 @@ curl -X POST http://localhost:8080/v1/recipes/{name}:recommend \
 | ADC 認証情報が見つからない | 3 | `DataSourceError: Could not obtain credentials. Run 'gcloud auth application-default login' or set GOOGLE_APPLICATION_CREDENTIALS.` |
 | データセットへのアクセス拒否 | 3 | `DataSourceError: Access Denied: Dataset my-project:analytics_123456789` |
 | クエリ構文エラー | 3 | `DataSourceError: Syntax error: ...` |
-| `schema` のカラムがクエリ結果に存在しない | 1 | 未処理エラー（`code: internal_error`）。BigQuery ソースはカラムを検証しないため、`schema` と一致しない `SELECT` エイリアスは `RecipeError` ではなく後段のクレンジング処理で表面化します。 |
+| `maximum_bytes_billed` の超過 | 3 | `DataSourceError: BigQuery query ... failed: ...` と BigQuery が返す理由 |
+| クエリ実行中の `RECOTEM_BQ_TIMEOUT_SECONDS` 超過 | 3 | `DataSourceError: BigQuery query execution failed: not finished within RECOTEM_BQ_TIMEOUT_SECONDS=<n>; the job was not cancelled` |
+| `schema` のカラムがクエリ結果に存在しない | 3 | `DataSourceError: schema column(s) [...] not found in the fetched data for recipe '<name>'; available columns: [...]`。BigQuery ソース自体はカラムを検証せず、この検査は取得後に行われます。 |
 | エクストラ未インストール | 3 | `DataSourceError: google-cloud-bigquery is required for BigQuerySource`（または `db-dtypes is required for BigQuerySource`） |
 
 すべての BigQuery 例外は `DataSourceError` にラップされて終了コード 3 になります。BigQuery の完全なエラーメッセージは stderr の JSON 行に含まれます。
@@ -236,6 +279,6 @@ export RECOTEM_BQ_REQUIRE_STORAGE_API=1
 ## 備考
 
 - `recotem validate recipes/my_recipe.yaml` は学習開始前に ADC 認証をプローブし、クエリを BigQuery のドライランジョブ (`use_query_cache=False`) として送信します。ドライランジョブは課金されず、クエリを実行しません。ドライランは `query_parameters` の型も検証します — 不正な型は取得時ではなくここで表面化します。
-- ドライランは `total_bytes_processed` の推定値をユーザーに公開**しません**。Recotem は `maximum_bytes_billed` も設定しないため、暴走クエリはプロジェクトの BigQuery クォータによってのみ制限されます。コストの暴走が懸念される場合は GCP プロジェクトレベルで `--maximum-bytes-billed` に相当するガードレールを追加してください。
+- ドライランは `total_bytes_processed` の推定値をユーザーに公開**しません**。[`source.maximum_bytes_billed`](#コストと時間の上限) を指定しなければ、暴走クエリはプロジェクトの BigQuery クォータによってのみ制限されます。
 - クエリ結果は利用可能な場合に Storage Read API 経由でストリーミングされます。非常に大きな結果セット (> 1,000 万行) は Recotem に渡す前にデータウェアハウスで事前集約してください。
 - `GOOGLE_*` および `GCP_*` 環境変数はレシピの `${...}` 展開からブラックリストされています (大文字小文字を区別しない)。クラウド認証情報はレシピファイルではなく ADC から提供する必要があります。`source.query` と `source.query_parameters` は変数名に関わらず `${...}` 展開から無条件に除外されます。

@@ -18,6 +18,7 @@ description: "Recotem のレシピ YAML 全フィールドのリファレンス�
 | `item_metadata` | object | no | 推薦レスポンスに結合するメタデータ。 |
 | `training` | object | yes | アルゴリズムとチューニングの設定。 |
 | `output` | object | yes | アーティファクトのパスとバージョニング。 |
+| `on_unknown_user` | string | no | `popular` または未指定。[`on_unknown_user`](#on-unknown-user) を参照してください。 |
 
 `name` は YAML ロード時に `^[A-Za-z0-9_-]{1,64}$` 正規表現で検証されます。Recipe pydantic モデルは `validate_assignment=True` を使用しているため、`name` のコンストラクション後の変更は再びバリデーターを実行し、不正な値に対して `ValidationError` を発生させます。ヘルパー `recotem.recipe.models.validate_for_filesystem(name)` は、pydantic を使わずにプログラム的に名前を構築する呼び出し元向けにエクスポートされています。
 
@@ -45,8 +46,10 @@ source:
 | `delimiter` | string | `","` | pandas の `sep=` にそのまま渡されます。複数文字の区切り文字は pandas の Python パーサー (低速) を使用します。単一文字は C パーサーを使用します。CSV のみ。 |
 | `encoding` | string | `"utf-8"` | pandas が受け付けるエンコーディング。 |
 | `header` | int | `0` | ヘッダーの行番号。 |
-| `dtype` | map | `null` | キー = カラム名、値 = pandas dtype 文字列。 |
+| `dtype` | map | `null` | キー = カラム名、値 = pandas dtype 文字列。ID カラムを文字列とする既定より優先されます。 |
 | `sha256` | string | 任意 (`path` が `http://` または `https://` の場合は必須) | 64 文字の小文字 hex。取得したバイト列に対して検証され、不一致は `DataSourceError` を発生させます。このピンは取得時に照合されるため、`recotem train` では検証されますが `recotem validate` では**検証されません**。[各 `sha256` ピンがどこで検証されるか](#各-sha256-ピンがどこで検証されるか)を参照してください。 |
+
+`type: csv` では、`schema.user_column` と `schema.item_column` のカラム、および[フィーチャーテーブル](#features)の `id_column` は、ファイルに書かれた文字列のまま読み込まれます。`00001` は `00001` のままです。[CSV — ID カラムは文字列として読み込まれます](./data-sources/csv#id-カラムは文字列として読み込まれます)を参照してください。
 
 Parquet ファイルには `type: parquet` を使用します。`path` と (任意の) `sha256` のみ受け付けます。`delimiter`、`encoding`、`header`、`dtype` は Parquet ソースの有効なキーではなく、レシピのロードが失敗します。
 
@@ -63,6 +66,7 @@ source:
     start_date: "20260401"
     end_date: "20260507"
   project: my-gcp-project   # optional; falls back to ADC project
+  maximum_bytes_billed: 100000000000   # optional; fail the query above ~100 GB
 ```
 
 | フィールド | 型 | デフォルト | 備考 |
@@ -70,6 +74,7 @@ source:
 | `query` | string | required | SQL。信頼されたコード — 環境変数展開されません。動的な値には `@param` を使用してください。 |
 | `query_parameters` | map | `{}` | `@name` プレースホルダーにバインドされる BigQuery 名前付きパラメータ。 |
 | `project` | string | `null` | GCP プロジェクト ID。ADC のアンビエントプロジェクトにフォールバックします。 |
+| `maximum_bytes_billed` | int | `null` (上限なし) | `>= 1`。学習クエリの課金がこの値を超える場合、BigQuery は課金せずにクエリを失敗させます。YAML の整数として書く必要があり、引用符付きの値や `${...}` で展開した値は拒否されます。[コストと時間の上限](./data-sources/bigquery#コストと時間の上限)を参照してください。 |
 
 エクストラのインストール: `pip install "recotem[bigquery]"`。
 
@@ -95,7 +100,7 @@ source:
 |------------|-----|-----------|------|
 | `dsn_env` | string | required | DSN を保持する環境変数の名前。`^RECOTEM_RECIPE_[A-Z0-9_]+$` に一致する必要があります。DSN 自体はレシピに書き込まれません。環境変数展開の対象外 — このフィールドは変数の*名前*を保持するものであり、値ではありません。 |
 | `query` | string | required | 生の SQL。信頼されたコード — 環境変数展開されません。動的な値には `:name` を使用してください。 |
-| `query_parameters` | map | `{}` | SQLAlchemy の `text().bindparams(...)` 経由でバインドされる名前付きパラメータ。値は書いたとおりに使われます — 環境変数展開されません。型は `str`、`int`、`float`、`bool`。 |
+| `query_parameters` | map | `{}` | SQLAlchemy の `text().bindparams(...)` 経由でバインドされる名前付きパラメータ。値は書いたとおりに使われます — 環境変数展開されません。型は `str`、`int`、`float`、`bool`。PostgreSQL では `str` の値を `date` や `timestamp` のカラムと比較できます。[PostgreSQL の日付型カラム](./data-sources/sql#postgresql-の日付型カラム)を参照してください。 |
 | `connect_timeout_seconds` | int | `10` | 有効範囲 `[1, 60]`。 |
 | `statement_timeout_seconds` | int | `300` | 有効範囲 `[1, 1800]`。ダイアレクトごとの実装は [SQL ソース](./data-sources/sql#ステートメントタイムアウト) を参照してください。 |
 
@@ -110,6 +115,7 @@ schema:
   user_column: user_id    # required
   item_column: item_id    # required
   time_column: ts         # required when split.scheme is time_user or time_global
+  weight_column: qty      # optional; weight of each interaction
 ```
 
 | フィールド | 型 | 必須 | 備考 |
@@ -118,6 +124,20 @@ schema:
 | `item_column` | string | yes | 取得した DataFrame のカラム名。 |
 | `time_column` | string | 条件付き | `time_user` および `time_global` 分割スキームで必須。 |
 | `time_unit` | string | 条件付き | `time_column` が整数 (数値) 値を含む場合に必須。`s`、`ms`、`us`、`ns` のいずれか。数値時刻カラムでこのフィールドを省略すると `TrainingError` (`code: time_unit_required`) が発生し、Unix タイムスタンプのナノ秒解釈を防ぎます。文字列およびdatetimeカラムはこのフィールドの影響を受けません。 |
+| `weight_column` | string | no | 各インタラクションの重みを持つ数値カラム。user / item / time のカラムは指定できません。[インタラクションの重み](#インタラクションの重み)を参照してください。 |
+
+### インタラクションの重み
+
+`weight_column` がない場合、すべての `(user, item)` ペアは 1 として数えられます。指定すると、ペアは重みを持ちます。購入回数や、閲覧より購入に大きな値を与える、といった使い方です。
+
+- すべての値は 0 より大きい有限の数値でなければなりません。null、0、負の値、boolean、日付、数値でない値があると、実行は終了コード 4 (`code: weight_column_invalid`) で失敗します。こうした行はソース側で除外するか埋めてください。値は重複除去の前に検査されます。
+- [`cleansing.dedup`](#cleansing) の意味は変わりません。`keep_first` / `keep_last` は残した行の重みを使い、`none` は重複するペアの重みを合計します。
+- 探索と最終リフィットは同じ重みで学習します。指標で使うホールドアウト側の正解はバイナリのままです。
+- `IALS`、`CosineKNN`、`RP3beta`、`TopPop`、`TruncatedSVD` は重みを使います。
+- `BPRFM` は重みを無視します。実行時に `weight_column_ignored_by_algorithm` が記録され、アルゴリズムが `BPRFM` だけのレシピは拒否されます (終了コード 2)。
+- `DenseSLIM` は `weight_column` と併用できません (終了コード 2)。大きな重みによって scipy 内部でプロセスがクラッシュすることがあるためです。どちらかを外してください。
+
+[`popular` フォールバック](#on-unknown-user)はユニークユーザー数でアイテムを順位付けし、重みは使いません。2.2.0 より古いサーバーは `weight_column` を含むレシピを拒否します。
 
 ---
 
@@ -150,7 +170,7 @@ cleansing:
 |----|------|
 | `keep_first` | (user, item) ペアの最初の出現を残します。 |
 | `keep_last` | ソース DataFrame の行順で (user, item) ペアの最後の出現を残します。 |
-| `none` | 重複除去なし — すべての行が残ります。ただしどちらにせよインタラクション行列は**バイナリ**のままです。重複する `(user, item)` ペアはモデル構築時に 1 つの `1` にまとめられ、これは探索でも最終リフィットでも同じです。したがって `none` が変えるのはスキャンされる行数と `data_stats.n_rows` の値であって、モデルが何で学習されるかではありません。繰り返しのインタラクションに重みを持たせたい場合は、ソースクエリ側で集計し、`user_column` / `item_column` として使わない列に入れてください。recotem には信頼度重み付けの設定はありません。 |
+| `none` | 重複除去なし — すべての行が残ります。[`schema.weight_column`](#インタラクションの重み) がなければ、どちらにせよインタラクション行列は**バイナリ**のままです。重複する `(user, item)` ペアはモデル構築時に 1 つの `1` にまとめられ、これは探索でも最終リフィットでも同じです。したがって `none` が変えるのはスキャンされる行数と `data_stats.n_rows` の値であって、モデルが何で学習されるかではありません。`weight_column` がある場合は、重複するペアの重みが合計されます。 |
 
 `keep_first` / `keep_last` はデータソースが返した行順を使用します。`time_column` でソートは**しません**。時刻順での重複除去が必要な場合は、ソースクエリでソートするか (BigQuery `ORDER BY ts`)、学習前に CSV を事前ソートしてください。
 
@@ -164,14 +184,16 @@ item_metadata:
   path: gs://bucket/items.parquet
   fields: [title, category, image_url]   # non-empty allow-list
   on_field_missing: error  # error | null (default error)
+  # encoding: cp932        # type: csv only (default utf-8)
 ```
 
 | フィールド | 型 | デフォルト | 備考 |
 |------------|-----|-----------|------|
 | `type` | string | required | `csv` または `parquet`。 |
 | `path` | string | required | [パスルール](#パスルール) を参照してください。 |
+| `encoding` | string | `utf-8` | CSV ファイルの文字エンコーディング (例: `cp932`)。`parquet` では無視されます。2.2.0 より古いサーバーはこのキーを含むレシピを拒否します。 |
 | `fields` | list[string] | required | 空不可。列挙されたフィールドのみ推薦レスポンスで返されます。 |
-| `on_field_missing` | string | `error` | `fields` に指定したエントリがファイルに存在しない場合の動作。`error` はモデルのロードを失敗させます (起動時はレシピが `loaded=false` と `last_load_error` 付きで登録され、ホットスワップ時は旧モデルが引き続き配信され、障害は `/v1/health` および `recotem_artifact_load_failures_total` メトリクスで公開されます)。`null` はカラムを `null` で埋めます。 |
+| `on_field_missing` | string | `error` | `fields` に指定したエントリがファイルに存在しない場合の動作。`error` はモデルのロードを失敗させます (起動時はレシピが `loaded=false` と `last_load_error` 付きで登録され、ホットスワップ時は旧モデルが引き続き配信され、障害は `/v1/health/details` および `recotem_artifact_load_failures_total` メトリクスで公開されます)。`null` はカラムを `null` で埋めます。 |
 | `sha256` | string | 任意 (`path` が `http://` または `https://` の場合は必須) | 64 文字の小文字 hex。取得したバイト列に対して検証され、不一致は `DataSourceError` を発生させます。`recotem validate` とモデルロード時に検証されますが、`recotem train` では**検証されません**。[各 `sha256` ピンがどこで検証されるか](#各-sha256-ピンがどこで検証されるか)を参照してください。 |
 | `item_id_column` | string | `"item_id"` | メタデータファイルでアイテム識別子を保持するカラム名。メタデータファイルが異なるカラム名 (例: `product_id`) を使用している場合に上書きします。空でない、空白でない文字列である必要があります。 |
 
@@ -266,7 +288,7 @@ features:
 
 原因はほぼ次の 2 つに集約されます。
 
-- **ID の dtype 不一致**: 片側が `1.0` と読み、もう片側が `"1"` を持っています。ソース側で型を固定してください — `csv` ソースなら `dtype: {item_id: str}` (`dtype` は csv 専用です。`bigquery` / `sql` ではクエリ側でキャストしてください)。空セルによって整数の ID カラムが `float64` として読まれた場合は自動で整数表記に戻します。空セルのない浮動小数カラムは、ID が本当に `"1.0"` である可能性があるためそのまま扱います。
+- **ID の dtype 不一致**: 片側が `1.0` と読み、もう片側が `"1"` を持っています。ソース側で型を固定してください。`bigquery` / `sql` ではクエリ側でキャストします。`csv` ソースはもともと ID カラムを文字列として読み込むため、ファイルに書かれている内容を確認してください。`1.0` と書かれていれば `1.0` のままです。それ以外のソースでは、空セルによって整数の ID カラムが `float64` になった場合は自動で整数表記に戻します。空セルのない浮動小数カラムは、ID が本当に `"1.0"` である可能性があるためそのまま扱います。
 - **存在はするが誤ったカラムを指す `id_column`**: フェッチ時の存在チェックは通過し、エンコード時に初めて失敗します。
 
 カバレッジはサイドごと・フェーズごとに `feature_axis_coverage` (`side`、`matched`、`total`) としてログに記録されます。[オペレーション — recotem train が feature_axis_error で終了コード 4 で終了する](./operations#recotem-train-が-feature-axis-error-で終了コード-4-で終了する) を参照してください。
@@ -393,7 +415,7 @@ training:
 | `split.scheme` | string | `random` | `random`、`time_global`、または `time_user`。下記のセマンティクスを参照してください。 |
 | `split.heldout_ratio` | float | `0.1` | ホールドアウトするインタラクションの割合。(0, 1) の範囲。**ユーザーごとに適用され、切り捨てられます**。したがって distinct アイテム数が `1 / heldout_ratio` 未満のユーザーは何も寄与しません — [ユーザーごとのホールドアウト深度](#ユーザーごとのホールドアウト深度) を参照してください。 |
 | `split.test_user_ratio` | float | `1.0` | テスト分割に含まれるユーザーの割合。(0, 1] の範囲。 |
-| `split.seed` | int | `42` | 分割のランダムシード (irspack に `random_state` として渡されます)。**これだけでは実行の再現性は得られません** — [再現性](#再現性) を参照してください。 |
+| `split.seed` | int | `42` | 分割のランダムシード (irspack に `random_state` として渡されます)。同じデータなら同じホールドアウトになります。それでも変わりうる要素は[再現性](#再現性)を参照してください。 |
 
 ### parallelism の数値はカタログサイズとともに動きます
 
@@ -474,27 +496,13 @@ training:
 
 ### 再現性
 
-`split.seed` だけでは学習の実行は再現**できません**。同じレシピ、同じデータ、同じ `split.seed` で `recotem train` を 2 回実行しても、`best_score` と `best_params` が異なることがあります。
+2.2.0 以降、データと `split.seed` が同じなら、どのプロセスでもホールドアウト集合と行列の行・列の並びは同じになります。以前のリリースではそのために `PYTHONHASHSEED=0` も必要でしたが、分割はもうこの値に依存しません。
 
-原因は上流の irspack にあります。そのスプリッターはインタラクション行列のユーザー順・アイテム順を ID 文字列の Python `set` から導出しますが、Python は文字列のハッシュをプロセスごとにランダム化します。そのため `set` の反復順 — ひいては行列の行/列の並び — が実行のたびに変わり、どのインタラクションがホールドアウトに入るか、ランキングの同点をどう解くかが `split.seed` とは無関係にずれます。これは Recotem 側からは修正できません。
+それでも前回の実行と結果が異なることはあります。
 
-`PYTHONHASHSEED=0` を**インタプリタの起動前に**設定してください。プロセス内部からは設定できません。
-
-```bash
-PYTHONHASHSEED=0 recotem train recipe.yaml
-```
-
-サポートされている 7 アルゴリズムのうち 6 つについて **`training.parallelism: 1`** (デフォルト) で測定したところ、`PYTHONHASHSEED=0` を加えると繰り返し実行が `best_class`、`best_params`、チューニングのメタデータで完全に一致し、`best_score` も 1 ULP 以内で一致しました。設定しない場合、`best_score` は実行間で約 3% 動くことが観測されており、`best_params` はまったく別の構成を選ぶことがあります。
-
-::: danger 危険 — 際どいデータセットでは成功と致命的失敗の間で結果が反転します
-ホールドアウトが小さく、1 件のインタラクションが指標を決めてしまう状況では、ハッシュ依存の同点解決がすべてのトライアルをスコアちょうど 0.0 に追い込むことがあり、終了コード **4** と `"code": "zero_score"` で中断します。ホールドアウトが合計 1 件になる 400 ユーザーのデータで測定したところ、同じレシピ・同じファイル・同じ `split.seed: 42` による 10 回連続実行の終了コードは `4 4 4 4 4 4 0 0 4 4` でした。`PYTHONHASHSEED=0` での 5 回は安定していました。夜間の CronJob からは、原因不明の不安定な学習失敗に見えます。
-
-ハッシュシードの固定は結果を*決定的*にしますが、*成功*させるわけではありません。際どいホールドアウトは際どいままです。本当の修正はホールドアウトに余裕を持たせることです。`split.heldout_ratio` を上げるか、ユーザーごとの履歴を深くしてください ([ユーザーごとのホールドアウト深度](#ユーザーごとのホールドアウト深度) を参照)。
-:::
-
-**`PYTHONHASHSEED=0` は `parallelism > 1` では再現性をもたらしません。** Optuna は同時トライアルを非決定的にスケジュールするため、各ワーカーが参照する「すでに完了したトライアル」の集合が実行ごとに変わります。1 つのレシピと 1 つのデータセットで測定したところ、`parallelism: 1` の 3 回は同一の `best_score` を返しましたが、`parallelism: 4` の 3 回は約 4% ばらつきました。探索の再現性が必要ならば `parallelism` をデフォルトの `1` のままにしてください。再現性よりスループットが必要ならば上げたうえで、`best_score` を固定値ではなく標本として扱ってください。
-
-コンテナ内では、イメージのデフォルトに頼らず実行時に変数を渡してください (`docker run -e PYTHONHASHSEED=0 …`、あるいは Pod spec の `env:` に `PYTHONHASHSEED` を追加)。
+- スレッド実行の影響で、スコアの末尾の桁が変わることがあります。
+- `split.test_user_ratio` が `1` 未満の `random` と `time_user`、およびタイムスタンプが同値の場合は、行の順序が結果に影響します。ソースが安定した順序で行を返さないなら、クエリで並べ替えてください (`ORDER BY`)。
+- `parallelism > 1` では、Optuna が同時トライアルを非決定的にスケジュールするため、各ワーカーが参照する「すでに完了したトライアル」の集合が実行ごとに変わります。1 つのレシピと 1 つのデータセットで測定したところ、`parallelism: 1` の 3 回は同一の `best_score` を返しましたが、`parallelism: 4` の 3 回は約 4% ばらつきました。探索の再現性が必要なら `parallelism` をデフォルトの `1` のままにしてください。
 
 *探索*の再現性はアーティファクトのバイト列とは別の軸です。ヘッダーには `trained_at` が記録されるため、モデルが同一でも 2 回の実行がバイト単位で同じファイルを生成することはありません。
 
@@ -519,6 +527,25 @@ output:
 |--------|------|
 | `always_overwrite` | `<path>` に直接書き込みます。 |
 | `append_sha` | `<path>.<sha8>.recotem` に書き込み、`<path>` のポインタファイルをアトミックに更新します。サーバーはポインタを経由して読み込みます。 |
+
+---
+
+## `on_unknown_user`
+
+どのブロックにも属さないトップレベルのキーです。
+
+```yaml
+on_unknown_user: popular
+```
+
+| 値 | 学習データにない `user_id` に対する `:recommend` / `:batch-recommend` の動作 |
+|---|---|
+| 未指定 (デフォルト) | `404 UNKNOWN_USER` |
+| `popular` | 人気アイテムを `"fallback": "popular"` 付きで返す |
+
+順位付けと優先順位のルールは[サービング API — 未知ユーザーへの人気アイテム](./serving-api#未知ユーザーへの人気アイテム)を参照してください。
+
+このキーは配信にだけ影響するため、`recipe_hash` に含まれず、これだけのために再学習する必要はありません。モデルのロード時に読み込まれるので、編集は次の再学習か `serve` の再起動で反映されます。2.2.0 より古いサーバーはこのキーを含むレシピを拒否するため、先に `serve` をアップグレードしてください。
 
 ---
 

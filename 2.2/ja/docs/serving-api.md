@@ -68,6 +68,7 @@ zsh では `$NAME:recommend` は `:r` ヒストリ修飾子 (「拡張子を除�
 | `user_id` | string | 必須、1〜256 文字 | — | 学習データに存在するユーザー識別子。 |
 | `limit` | integer | 1〜1000 | `10` | 返すアイテムの最大数。 |
 | `exclude_items` | string[] \| null | 任意、最大 1000 件 | null | 結果から除外するアイテム ID。 |
+| `candidate_items` | string[] \| null | 任意、最大 1000 件 | null | 返してよいアイテム ID を限定します。[候補アイテム](#候補アイテム)を参照してください。 |
 | `user_features` | object \| null | 任意、最大 64 キー。キーは 1〜256 文字、文字列値は 8192 文字以下 | null | レシピの `features.user` カラム名をキーとする生のフィーチャー値。[`features:`](./recipe-reference#features) ブロックで学習したモデルに対してのみ意味を持ちます。[フィーチャーアウェアなコールドスタート](#フィーチャーアウェアなコールドスタート) を参照。 |
 
 ```json
@@ -94,6 +95,8 @@ zsh では `$NAME:recommend` は `:r` ヒストリ修飾子 (「拡張子を除�
 
 アイテムは `score` の降順に並んでいます。`score` フィールドは常に有限数です (NaN および Inf は内部で拒否されます)。各アイテムには常に `item_id` と `score` が含まれます。追加フィールドはレシピの `item_metadata` ブロックで設定されたアイテムメタデータから結合されます。`RecommendItem` はフィールドの追加を許容するため、メタデータ由来のフィールドが `item_id` と `score` とともに表示されます。
 
+アイテムがパーソナライズされた順位ではなく[人気アイテムへのフォールバック](#未知ユーザーへの人気アイテム)である場合、レスポンスには `"fallback": "popular"` も含まれます。それ以外の場合、このフィールドは `null` ではなく省略されます。
+
 **ステータスコード:**
 
 | コード | 条件 | エラーコード |
@@ -103,13 +106,13 @@ zsh では `$NAME:recommend` は `:r` ヒストリ修飾子 (「拡張子を除�
 | 400 | `numerical` のフィーチャー値がコールドスタートソルバーで扱えない大きさに標準化された | `FEATURE_VALUE_UNUSABLE` |
 | 401 | `X-API-Key` が欠落 | `MISSING_API_KEY` |
 | 401 | キーがどのエントリとも一致しない | `INVALID_API_KEY` |
-| 404 | `user_id` が学習時に存在しなかった (かつ利用可能な `user_features` が渡されなかった) | `UNKNOWN_USER` |
+| 404 | `user_id` が学習時に存在せず、`user_features` も渡されず、レシピに `on_unknown_user: popular` の指定もない | `UNKNOWN_USER` |
 | 413 | リクエストボディが `RECOTEM_MAX_BODY_BYTES` を超過 | `PAYLOAD_TOO_LARGE` |
 | 422 | リクエストボディのスキーマバリデーション失敗 | `VALIDATION_ERROR` |
 | 503 | レシピがロードされていない | `RECIPE_UNAVAILABLE` |
 
 ::: tip UNKNOWN_USER はサーバーエラーではありません
-未知のユーザーに対する 404 は、学習時に存在しなかった新規ユーザーでは想定通りの動作です。アプリケーション層でこれを処理してください — 例えば人気ベースの推薦にフォールバックするなど。[`features:`](./recipe-reference#features) ブロックで学習したモデルであれば、代わりに `user_features` を渡すことでその新規ユーザーに対しても実際の推薦を得られます。[フィーチャーアウェアなコールドスタート](#フィーチャーアウェアなコールドスタート) を参照してください。
+未知のユーザーに対する 404 は、学習時に存在しなかった新規ユーザーでは想定通りの動作です。代わりに人気アイテムを返すにはレシピに [`on_unknown_user: popular`](#未知ユーザーへの人気アイテム) を指定するか、アプリケーション側で 404 を処理してください。[`features:`](./recipe-reference#features) ブロックで学習したモデルであれば、代わりに `user_features` を渡すことでその新規ユーザーに対しても実際の推薦を得られます。[フィーチャーアウェアなコールドスタート](#フィーチャーアウェアなコールドスタート) を参照してください。
 :::
 
 **curl の例:**
@@ -136,6 +139,7 @@ curl -s -X POST http://localhost:8080/v1/recipes/purchase_log:recommend \
 | `seed_items` | string[] | 必須、1〜100 件 | — | シードとして使用するアイテム ID。 |
 | `limit` | integer | 1〜1000 | `10` | 返すアイテムの最大数。 |
 | `exclude_items` | string[] \| null | 任意 | null | 結果から除外するアイテム ID。 |
+| `candidate_items` | string[] \| null | 任意、最大 1000 件 | null | 返してよいアイテム ID を限定します。[候補アイテム](#候補アイテム)を参照してください。 |
 | `user_features` | object \| null | 任意、最大 64 キー。キーは 1〜256 文字、文字列値は 8192 文字以下 | null | レシピの `features.user` カラム名をキーとする生のフィーチャー値。シード履歴のソルブにプロファイルの事前分布を加えます。[フィーチャーアウェアなコールドスタート](#フィーチャーアウェアなコールドスタート) を参照。 |
 | `item_features` | object[string, object] \| null | 任意、外側のキーは最大 100 件。各値は最大 64 キー | null | 学習時に存在しなかったシードアイテムの生のフィーチャー値。シードアイテム ID をキーとします。[フィーチャーアウェアなコールドスタート](#フィーチャーアウェアなコールドスタート) を参照。 |
 
@@ -157,7 +161,7 @@ curl -s -X POST http://localhost:8080/v1/recipes/purchase_log:recommend \
 | 400 | `numerical` のフィーチャー値がコールドスタートソルバーで扱えない大きさに標準化された | `FEATURE_VALUE_UNUSABLE` |
 | 401 | 認証失敗 | `MISSING_API_KEY` / `INVALID_API_KEY` |
 | 404 | シードアイテムが全てモデルに未知 | `UNKNOWN_SEED_ITEMS` |
-| 404 | シードは既知だがランキング後に候補が残らない | `NO_CANDIDATES` |
+| 404 | シードは既知だがランキング後に候補が残らない (`candidate_items` を指定しないリクエスト) | `NO_CANDIDATES` |
 | 413 | リクエストボディが `RECOTEM_MAX_BODY_BYTES` を超過 | `PAYLOAD_TOO_LARGE` |
 | 422 | スキーマバリデーション失敗 | `VALIDATION_ERROR` |
 | 501 | 学習済みアルゴリズムが `seed_items` から作る合成ユーザーをスコアリングできない | `RELATED_NOT_SUPPORTED` |
@@ -180,7 +184,7 @@ HTTP=501
 アルゴリズムは Optuna の探索が選ぶため、`training.algorithms` に `BPRFM` を他と並べて挙げると、この動詞が使えるかどうかはどれが勝つかに依存します。アプリケーションが関連アイテムを必要とするなら `BPRFM` を挙げないでください。それでも勝った場合は、デプロイ前に `recotem inspect` の `best_class` で確認できます。クライアントのリトライロジックでは `503` と `501` を分けてください。`503` はアーティファクトがロードされれば解消しますが、`501` は再学習しない限り決して解消しません。
 :::
 
-`NO_CANDIDATES` はこの動詞のすべての分岐 — 全シード既知の経路と、2 つのフィーチャーアウェアなコールドスタート分岐 — で同一に送出されます。したがってどの経路が処理したかに関わらず、クライアントは HTTP ステータスで分岐できます。
+`NO_CANDIDATES` はこの動詞のすべての分岐 — 全シード既知の経路と、2 つのフィーチャーアウェアなコールドスタート分岐 — で同一に送出されます。したがってどの経路が処理したかに関わらず、クライアントは HTTP ステータスで分岐できます。どの分岐でも、`candidate_items` を指定したリクエストは例外で、結果が空の場合は `"items": []` の `200` になります。
 
 **curl の例:**
 
@@ -206,7 +210,7 @@ curl -s -X POST http://localhost:8080/v1/recipes/purchase_log:recommend-related 
 | `requests` | RecommendRequest[] | 1〜256 件 | — | ユーザーごとの推薦リクエスト。各要素は `:recommend` ボディと同じ形状で、任意の `user_features` コールドスタートマッピングも含みます。 |
 | `include_metadata` | boolean | — | `false` | `false` の場合、バルクパフォーマンスのためメタデータ結合フィールドが `items` から省略されます。単一ユーザーエンドポイントと同じアイテム形状を得るには `true` に設定してください。 |
 
-各要素は単一の `:recommend` エンドポイントとまったく同じように `user_features` を受け付けます ([フィーチャーアウェアなコールドスタート](#フィーチャーアウェアなコールドスタート) を参照)。対応するフィーチャー状態を持たないモデルの要素は、バッチ全体を失敗させるのではなく `status: "error"`、`code: "FEATURES_NOT_SUPPORTED"` として現れます。バルクなコールドスタートではバッチ処理が推奨経路でもあります — リクエストあたりのソルブを 300〜500 µs からユーザーあたり 8〜12 µs まで償却します。
+各要素は単一の `:recommend` エンドポイントとまったく同じように `candidate_items` と `user_features` を受け付けます ([フィーチャーアウェアなコールドスタート](#フィーチャーアウェアなコールドスタート) を参照)。[人気アイテムへのフォールバック](#未知ユーザーへの人気アイテム)で応答した要素は `status: "ok"` と `"fallback": "popular"` を持ちます。対応するフィーチャー状態を持たないモデルの要素は、バッチ全体を失敗させるのではなく `status: "error"`、`code: "FEATURES_NOT_SUPPORTED"` として現れます。バルクなコールドスタートではバッチ処理が推奨経路でもあります — リクエストあたりのソルブを 300〜500 µs からユーザーあたり 8〜12 µs まで償却します。
 
 ```json
 {
@@ -303,7 +307,7 @@ curl -s -X POST http://localhost:8080/v1/recipes/purchase_log:batch-recommend \
 単一の `:recommend-related` 呼び出しがこの上限に達することはありません。`seed_items` は最大 100 件なので、最大でも 1 リクエストあたり 100 回のソルブです。
 :::
 
-各要素は単一の `:recommend-related` エンドポイントとまったく同じように `user_features` / `item_features` を受け付けます。ケース A/B/C の優先順位ルールも同じです。候補が 1 件も残らなかった要素は、どの分岐であっても `status: "error"`、`code: "NO_CANDIDATES"` として現れます。
+各要素は単一の `:recommend-related` エンドポイントとまったく同じように `user_features` / `item_features` を受け付けます。ケース A/B/C の優先順位ルールも同じです。候補が 1 件も残らなかった要素は、どの分岐であっても `status: "error"`、`code: "NO_CANDIDATES"` として現れます。ただし `candidate_items` を指定した要素は `"items": []` を持つ `status: "ok"` になります。
 
 学習済みアルゴリズムが合成ユーザーをスコアリングできないレシピ (該当するのは BPRFM のみ) では、**すべての** 要素が `status: "error"`、`code: "RELATED_NOT_SUPPORTED"` として現れ、HTTP ステータスは `200` のままです。単一動詞の形では代わりに `501` が返ります。[`:recommend-related`](#post-v1-recipes-name-recommend-related) の警告を参照してください。
 
@@ -640,7 +644,7 @@ scrape_configs:
 | `recotem_bigquery_storage_fallback_total` | Counter | `reason` |
 | `recotem_recipes_dir_scan_failures_total` | Counter | `error_class` |
 
-`verb` ラベルは `recommend`、`recommend-related`、`batch-recommend`、`batch-recommend-related` の値を取ります。`recotem_v1_requests_total` の `status` ラベルは `ok`、`unknown_user`、`unknown_seed_items`、`no_candidates`、`unavailable`、`recipe_not_found`、`validation_error`、`features_not_supported`、`feature_value_unusable`、`related_not_supported`、`error` の 11 値を取ります。`recotem_artifact_load_failures_total` の `reason` ラベルは `read`、`parse`、`hmac`、`header_json`、`deserialize`、`metadata`、`yaml`、`unexpected`、`dir_scan`、`timeout`、`version_skew`、`feature_version`、`feature_state`、`recipe_name`、`size_cap` (アーティファクトまたはペイロードのバイト上限がファイルを拒否した場合) の値を取ります。`recotem_v1_cold_start_requests_total` の `case` ラベルは `features_only` (ケース A)、`features_and_history` (ケース B)、`cold_seeds` (ケース C) の値を取ります。
+`verb` ラベルは `recommend`、`recommend-related`、`batch-recommend`、`batch-recommend-related` の値を取ります。`recotem_v1_requests_total` の `status` ラベルは `ok`、`unknown_user`、`unknown_seed_items`、`no_candidates`、`unavailable`、`recipe_not_found`、`validation_error`、`features_not_supported`、`feature_value_unusable`、`related_not_supported`、`error` の 11 値を取ります。`recotem_artifact_load_failures_total` の `reason` ラベルは `read`、`parse`、`hmac`、`header_json`、`deserialize`、`metadata`、`yaml`、`unexpected`、`dir_scan`、`timeout`、`version_skew`、`feature_version`、`feature_state`、`recipe_name`、`size_cap` (アーティファクトまたはペイロードのバイト上限がファイルを拒否した場合) の値を取ります。`recotem_v1_cold_start_requests_total` の `case` ラベルは `features_only` (ケース A)、`features_and_history` (ケース B)、`cold_seeds` (ケース C)、`popular` ([人気アイテムへのフォールバック](#未知ユーザーへの人気アイテム)) の値を取ります。
 
 ::: warning 注意 — `status="error"` はサーバー障害のみ
 `features_not_supported` と `feature_value_unusable` はクライアント起因の結果であり、不正なクライアントがオンコールを呼び出せないよう専用の `status` ラベルを持っています。アラートは `status="error"` に厳密に設定してください — `status!="ok"` では決して設定しないでください。
@@ -674,6 +678,46 @@ limit=5, 上位 2 件を除外    -> 3 件  ["beta", "mmm", "aaa"]
 
 ---
 
+## 候補アイテム
+
+`candidate_items` は**返してよいアイテム**を限定します。「在庫があるものだけ」といった用途のためのフィールドです。2 つのバッチ動詞の各要素を含め、4 つの推論動詞すべてが受け付けます。
+
+```json
+{"user_id": "u1", "limit": 10, "candidate_items": ["item-1", "item-2", "item-3"]}
+```
+
+- 既知ユーザー、シードアイテム、コールドスタート、人気アイテムへのフォールバックのどの経路でも、ランカーはこれらの ID の中からだけ選びます。
+- ID は最大 1000 件です。モデルが知らない ID は無視され、重複は取り除かれます。
+- `[]`、または既知の ID が 1 つもないリストは `"items": []` を返します。
+- *リクエストの対象*に関するエラーが空のリストに変わることはありません。`UNKNOWN_USER` と `UNKNOWN_SEED_ITEMS` は従来どおりです。
+- `exclude_items` はその後で適用されるため、レスポンスが `limit` より短くなることがあります。
+
+このフィールドを指定しなければ、動作は変わりません。2.2.0 より古いサーバーはこのフィールドを `422` で拒否します。
+
+---
+
+## 未知ユーザーへの人気アイテム
+
+レシピに [`on_unknown_user: popular`](./recipe-reference#on-unknown-user) を指定すると、`:recommend` と `:batch-recommend` は学習データにない `user_id` に対して、`404 UNKNOWN_USER` の代わりに人気アイテムを返します。
+
+```json
+{
+  "request_id": "a1b2c3d4e5f6",
+  "recipe": "purchase_log",
+  "model_version": "sha256:a3f2...e91d",
+  "items": [{"item_id": "item-42", "score": 128.0}, {"item_id": "item-17", "score": 97.0}],
+  "fallback": "popular"
+}
+```
+
+- ロードされているモデルの学習データで、そのアイテムにインタラクションしたユニークユーザー数の多い順に並びます。`score` はその人数なので、パーソナライズされたスコアとは比較できません。
+- `limit`、`candidate_items`、`exclude_items`、アイテムメタデータは通常どおり働きます。
+- `user_features` を含むリクエストは、エラー応答も含めて[フィーチャーによるコールドスタート](#フィーチャーアウェアなコールドスタート)の経路になり、フォールバックはしません。
+- related 系の動詞には影響しません。
+- フォールバックのたびに `recotem_v1_cold_start_requests_total` が `case="popular"` で増加します。
+
+---
+
 ## フィーチャーアウェアなコールドスタート
 
 `user_features` と `item_features` は [`features:`](./recipe-reference#features) ブロックで学習したモデルに対してのみ意味を持ちます。これらはどのモデルでも受理され検証されますが、対応するフィーチャー状態を持たないモデル — あるいは探索の勝者がフィーチャー非対応であるモデル — は、フィールドを黙って無視したり推測したりせず `400 FEATURES_NOT_SUPPORTED` を返します。
@@ -690,7 +734,7 @@ limit=5, 上位 2 件を除外    -> 3 件  ["beta", "mmm", "aaa"]
 
 `:recommend-related` でコールドシードの `item_features` **と** `user_features` の両方が渡された場合は、**ケース C が優先されます**。コールドシードはケース B のソルブが使うシード履歴行列に行を持たないため、ケース B だけを実行するとそのシードの寄与が黙って失われます。コールドシードのフィーチャーを実際に利用できる経路はケース C だけです。
 
-各ケースは `recotem_v1_cold_start_requests_total` を、それぞれ `features_only`、`features_and_history`、`cold_seeds` の `case` ラベルで増加させます。
+各ケースは `recotem_v1_cold_start_requests_total` を、それぞれ `features_only`、`features_and_history`、`cold_seeds` の `case` ラベルで増加させます。[人気アイテムへのフォールバック](#未知ユーザーへの人気アイテム)は同じカウンターを `case="popular"` で使います。
 
 ::: tip ヒント — 既知の `user_id` に `user_features` を渡してもエラーにはなりません
 そのユーザーの実際のインタラクション履歴から学習された埋め込みはプロファイルの事前分布を厳密に上回るため、サーバーは常に前者を優先し、渡された `user_features` を単に**無視**します — リクエストを拒否することはありません。これによりクライアントは、そのユーザーが新規か再訪かを事前に知らなくても、常にプロファイルを送信できます。
@@ -829,9 +873,9 @@ limit=5, 上位 2 件を除外    -> 3 件  ["beta", "mmm", "aaa"]
 |---|---|---|
 | `RECIPE_UNAVAILABLE` | 503 | レシピはレジストリに存在するが、そのアーティファクトがロードされていない。 |
 | `RECIPE_NOT_FOUND` | 404 | レシピ名がレジストリに全く存在しない。 |
-| `UNKNOWN_USER` | 404 | `user_id` が学習の idmap に存在しなかった。 |
+| `UNKNOWN_USER` | 404 | `user_id` が学習の idmap に存在せず、`user_features` も `on_unknown_user: popular` も適用されなかった。 |
 | `UNKNOWN_SEED_ITEMS` | 404 | `seed_items` の全アイテムがモデルに未知。 |
-| `NO_CANDIDATES` | 404 | シードアイテムは既知だが、ランキングステージを経て候補が残らなかった。 |
+| `NO_CANDIDATES` | 404 | シードアイテムは既知だが、ランキングステージを経て候補が残らなかった。`candidate_items` を指定したリクエストでは発生しない。 |
 | `FEATURES_NOT_SUPPORTED` | 400 (HTTP) / 要素単位 (バッチ) | 対応するフィーチャー状態を持たないモデルに `user_features` / `item_features` が渡された — `features:` ブロックがないか、探索の勝者がエンコーダ状態を利用できない (`features.active: false`)。 |
 | `FEATURE_VALUE_UNUSABLE` | 400 | `numerical` のフィーチャー値が、リクエストごとのコールドスタートのソルブを数値的に特異にする大きさに標準化された。メッセージが示すのは*標準化後*の値であり、生の値ではない。 |
 | `RELATED_NOT_SUPPORTED` | 501 (HTTP) / 要素ごと (バッチ) | レシピの学習済みアルゴリズムが `seed_items` から作る合成ユーザーをスコアリングできないため、related 系 2 動詞が使えない。この位置に来るサポート対象アルゴリズムは `BPRFMRecommender` だけ。リトライしても決して解消せず、別のアルゴリズムでの再学習が必要。 |

@@ -241,13 +241,19 @@ spec:
         app.kubernetes.io/name: recotem
         app.kubernetes.io/component: serve
     spec:
-      # terminationGracePeriodSeconds >= RECOTEM_DRAIN_SECONDS + 5 (default 30+5=35).
-      # The bundled Helm chart adds a 5 s preStop sleep so its default is 5+30+5=40.
-      terminationGracePeriodSeconds: 35
+      # terminationGracePeriodSeconds >= preStop sleep (5) +
+      # RECOTEM_DRAIN_SECONDS (30) + 5. The bundled Helm chart uses the same 40.
+      terminationGracePeriodSeconds: 40
       containers:
         - name: serve
           image: ghcr.io/codelibs/recotem:2.1.0
           command: ["recotem", "serve", "--recipes", "/recipes/"]
+          # The pause lets kube-proxy finish removing this pod from the Service
+          # before SIGTERM, so a rolling update does not refuse connections.
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep 5"]
           ports:
             - containerPort: 8080
           volumeMounts:
@@ -367,7 +373,7 @@ securityContext:                 # container-level
 
 ### Rolling updates and warm-up
 
-Each new pod re-fetches and HMAC-verifies every artifact at startup before the `startupProbe` clears (`periodSeconds: 5`, `failureThreshold: 60` — a 5-minute budget) and the readinessProbe passes. With many recipes or large artifacts, raise the `startupProbe` `failureThreshold` and the readiness `initialDelaySeconds` and tune `maxSurge` / `maxUnavailable` so the rollout does not run below the desired-replica count. The watcher polls on a shared interval inside each pod — when `train` writes a new artifact, all replicas pick it up within `RECOTEM_WATCH_INTERVAL` seconds; no rollout is needed for hot-swap.
+Each new pod re-fetches and HMAC-verifies every artifact at startup before the `startupProbe` clears and the readinessProbe passes. The budget is 5 minutes in `examples/k8s/` (`periodSeconds: 5`, `failureThreshold: 60`) and **2 minutes** in the Helm chart (`periodSeconds: 10`, `failureThreshold: 12`, set in the template rather than in `values.yaml`). With many recipes or large artifacts, raise the `startupProbe` `failureThreshold` and the readiness `initialDelaySeconds` and tune `maxSurge` / `maxUnavailable` so the rollout does not run below the desired-replica count. The watcher polls on a shared interval inside each pod — when `train` writes a new artifact, all replicas pick it up within `RECOTEM_WATCH_INTERVAL` seconds; no rollout is needed for hot-swap.
 
 ::: warning On a network filesystem the attribute cache adds to the hot-swap time
 `RECOTEM_WATCH_INTERVAL` is not the whole latency when artifacts live on an NFS-backed `ReadWriteMany` PVC: the client's attribute cache has to expire before the watcher's `stat` can see the new mtime. That cache term is a **distribution, not a constant** — the Linux client holds regular-file attributes for `clamp(file_age/10, acregmin=3 s, acregmax=60 s)`, and a write lands at an arbitrary point in that window, so a long-idle file can be slow and the next one fast. Measured at a 10 s interval over 7 trials on a default-mounted volume: **1.2 s to 54.5 s**. The same volume mounted `noac` removes the term: **1.9 s to 4.2 s** over 4 trials, bounded by the watcher tick alone. Budget `acregmax` + `RECOTEM_WATCH_INTERVAL` (~70 s at defaults), or mount `noac` and accept the extra metadata round-trips.
@@ -616,6 +622,10 @@ networkPolicy:
   #   ingressFromPodSelector:
   #     app.kubernetes.io/name: ingress-nginx
   ingressFromPodSelector: {}
+  # ingressFromPodSelector alone only matches pods in the release namespace.
+  # To admit an ingress controller that runs elsewhere, also name its namespace.
+  ingressFromNamespaceSelector: {}
+  #   kubernetes.io/metadata.name: ingress-nginx
   # Kubelet probes originate from the node network, not from a pod, so no
   # podSelector can match them.  Leave this true: setting it false with an
   # empty ingressFromPodSelector renders a real `ingress: []` deny-all, and
@@ -635,6 +645,14 @@ hpa:
   targetCPUUtilizationPercentage: 70
 ```
 
+### Rolling back managed recipes
+
+With `recipes.configMap.managed=true` the recipes ConfigMap is a Helm hook, not part of the release. From 2.2.0 the hook also runs on `pre-rollback`, so `helm rollback` restores the recipes along with the Deployment. Helm runs the hooks stored with the revision being restored: a rollback to a revision installed or upgraded with an older chart still leaves the newer recipes in place.
+
+### Enabling the HPA on a running release
+
+With `hpa.enabled=true` the chart omits `spec.replicas`. On the upgrade that first switches it on, removing the field makes Kubernetes set the Deployment back to **1 replica** until the HPA raises it to `hpa.minReplicas`. Enable it at a quiet time. Later upgrades leave the replica count alone.
+
 ### PodDisruptionBudget covers serve only
 
 The serve pods carry `app.kubernetes.io/component: serve`, and the PDB selects on it. That matters because a PDB's allowed-disruption count is `currentHealthy − minAvailable` computed over **the pods its selector matches** — so an unscoped selector would let a train CronJob pod count as healthy:
@@ -651,7 +669,7 @@ The Service selector is deliberately **not** scoped the same way. Train pods sta
 ### NetworkPolicy: the defaults are not deny-all inbound
 
 ::: danger With chart defaults, inbound to port 8080 is open to every source
-`ingressFromPodSelector: {}` on its own would render no ingress rule, but the default `allowKubeletProbes: true` renders a rule with **no `from:` field** — and in the Kubernetes NetworkPolicy API an ingress rule with no `from:` matches **all** sources, the opposite of deny-all. The canonical deny-all-inbound form is `ingress: []` with `policyTypes` including `Ingress`.
+Empty `ingressFromPodSelector` and `ingressFromNamespaceSelector` would on their own render no ingress rule, but the default `allowKubeletProbes: true` renders a rule with **no `from:` field** — and in the Kubernetes NetworkPolicy API an ingress rule with no `from:` matches **all** sources, the opposite of deny-all. The canonical deny-all-inbound form is `ingress: []` with `policyTypes` including `Ingress`.
 :::
 
 Verify what you actually got — and **ask for `policyTypes` as well as `ingress`, not `ingress` alone**:
@@ -672,7 +690,7 @@ The API server drops an empty `ingress` list on write, so a working deny-all has
 `allowKubeletProbes` defaults to `true` for a reason: kubelet health checks originate from the **node** network rather than from a pod, so no `podSelector` rule can match them.
 
 ::: danger Setting `allowKubeletProbes: false` is worse than a failed rollout
-With `ingressFromPodSelector` also empty the chart renders `ingress: []`, a true deny-all-inbound. Measured on a live 3-node cluster whose CNI enforces NetworkPolicy, three minutes after applying it:
+With both ingress selectors also empty the chart renders `ingress: []`, a true deny-all-inbound. Measured on a live 3-node cluster whose CNI enforces NetworkPolicy, three minutes after applying it:
 
 | | Observed |
 |---|---|
@@ -689,12 +707,16 @@ To narrow inbound while keeping probes working, **do not** set `allowKubeletProb
 ```yaml
 networkPolicy:
   enabled: true
+  ingressFromNamespaceSelector:             # who may call the API
+    kubernetes.io/metadata.name: ingress-nginx
   ingressFromPodSelector:
-    app.kubernetes.io/name: ingress-nginx   # who may call the API
+    app.kubernetes.io/name: ingress-nginx
   allowKubeletProbes: true
   kubeletCIDRs:                             # where probes may come from
     - "10.0.0.0/8"
 ```
+
+`ingressFromPodSelector` on its own matches only pods **in the release namespace**, so without `ingressFromNamespaceSelector` it cannot admit an ingress controller installed in another namespace. With both set, a source must match both. With only the namespace selector, every pod in that namespace is admitted.
 
 Only set `allowKubeletProbes: false` when a separate NetworkPolicy already admits **both** node-originating probe traffic and your clients — `ingress: []` denies everything, and additive policies are the only way back. `kubeletCIDRs` does not help there: the template reads it only while `allowKubeletProbes` is `true`. Verify with a request, not with `kubectl get pods`; the pods look healthy either way.
 

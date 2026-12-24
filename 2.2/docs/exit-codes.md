@@ -186,6 +186,16 @@ This costs a full training run: the classification happens at artifact-write tim
 
 ---
 
+## `train` stopped by SIGTERM (143)
+
+SIGTERM ends `recotem train` with status **143** (128 + 15), which is not one of the codes above. When `train` is not a container's PID 1, the signal itself terminates the process and a shell reports 143.
+
+When it is PID 1 — the usual case for `docker run` and a Kubernetes Job — `train` handles the signal and exits 143. Before 2.2.0 the kernel discarded it, so `docker stop` or deleting the Job waited out the grace period and then killed the container with SIGKILL (137).
+
+The exit is not always immediate: a long native call, such as a training step inside irspack, finishes first. If that outlasts the grace period, the container is still killed with SIGKILL. A stopped run does no cleanup and writes no `train_done` or `train_error` event.
+
+---
+
 ## --fail-on-busy interaction
 
 By default, when `recotem train` cannot acquire the per-recipe lock it **exits 0** and emits the `recipe_lock_contended_skipping` structured log event. This is cron-friendly: a slow training run cannot cause subsequent scheduled runs to pile up failures.

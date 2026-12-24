@@ -297,7 +297,9 @@ When uvicorn receives `SIGTERM` (or `SIGINT`):
 3. In-flight requests are given up to `RECOTEM_DRAIN_SECONDS` (default 30) to complete; uvicorn then closes remaining connections.
 4. A final `serve_shutdown` event is logged with `drain_seconds`.
 
-For Kubernetes, set `terminationGracePeriodSeconds` ≥ `RECOTEM_DRAIN_SECONDS + 5` to allow the watcher tick plus the drain window before SIGKILL.
+For Kubernetes, set `terminationGracePeriodSeconds` ≥ `RECOTEM_DRAIN_SECONDS + 5` to allow the watcher tick plus the drain window before SIGKILL, and add the length of any `preStop` sleep.
+
+`recotem train` does not drain: SIGTERM stops the run and it [exits 143](./exit-codes#train-stopped-by-sigterm-143).
 
 ---
 
@@ -478,8 +480,8 @@ If you group a `recipe_not_found` rate by `recipe`, that query now returns one `
 - On `recotem serve` shutdown (SIGTERM), `ArtifactWatcher.stop()` calls `executor.shutdown(wait=False, cancel_futures=True)` so queued-but-not-started futures are discarded immediately.
 - A change is detected from the artifact pointer's mtime/size (local FS) or ETag/VersionId (object stores). Where no ETag or VersionId exists, the contents of a pointer-sized file (512 bytes or less) are compared too, so a pointer rewritten without moving its mtime is still detected. When the marker changes the watcher reads the full bytes once, computes sha256, and **only reloads if the sha256 also changed** — so replacing a file with identical content bumps mtime but does not trigger an unnecessary swap.
 - Recipes directory is rescanned each tick: new `*.yaml` files trigger `recipe_discovered` + an immediate forced load; removed files trigger `recipe_removed` and the entry is dropped from the registry.
-- On any failure during reload (`artifact_load_failed`, `artifact_load_unexpected_error`), the existing entry remains served and its `last_load_error` field is set so `/v1/health` shows the staleness while the recommendation endpoints continue to return the previous good model.
-- `last_load_error` is **retracted** as soon as the watcher can show it no longer holds, and `artifact_load_error_cleared` (INFO, with `reason` and `previous_error`) records that. Three things clear it: a successful load of a new artifact; a successful stat after a stat-side failure (`reason=marker_restored` — a throttle, an IAM blip, a briefly unreachable path); and a re-read whose bytes hash to the artifact already in memory (`reason=bytes_unchanged`), which is what a **rollback** to the previous artifact looks like.
+- On any failure during reload (`artifact_load_failed`, `artifact_load_unexpected_error`), the existing entry remains served and its `last_load_error` field is set so `/v1/health/details` shows the staleness (`/v1/health` does not) while the recommendation endpoints continue to return the previous good model.
+- `last_load_error` is **retracted** as soon as the watcher can show it no longer holds, and `artifact_load_error_cleared` (INFO, with `reason` and `previous_error`) records that. Three things clear it: a successful load of a new artifact; a successful stat after a stat-side failure (`reason=marker_restored` — a throttle, an IAM blip, a briefly unreachable path); and a re-read whose bytes hash to the artifact already in memory (`reason=bytes_unchanged`), which is what a **rollback** to the previous artifact looks like. A `recipes-dir scan failed` error is also cleared by the next successful scan of the recipes directory, which restores whatever error the recipe carried before.
 - Two errors are deliberately **not** retracted this way. A recipe YAML that stopped parsing stays reported until it parses again — the artifact says nothing about the YAML. And a load failure recorded against the artifact that is still on disk stays until the artifact changes: the same bytes are still there, so nothing has been disproved.
 
 ::: warning Alerting change: a `degraded` now means the fault is current
@@ -816,7 +818,7 @@ It is fatal rather than a warning because the failure is otherwise **silent**: e
 
 Two causes account for essentially all occurrences:
 
-- **Id dtype mismatch** — what the sample above shows: one side reads `1.0` while the other carries `"1"`. Pin the type at the source rather than cleaning the data: on a `csv` feature table add `dtype: {item_id: str}`. `dtype` is csv-only — on `bigquery` / `sql` cast in the query (`CAST(item_id AS STRING)`), and on `parquet` fix the type in the file's schema.
+- **Id dtype mismatch** — what the sample above shows: one side reads `1.0` while the other carries `"1"`. Pin the type at the source rather than cleaning the data. A `csv` source already [reads id columns as text](./data-sources/csv#id-columns-are-read-as-text), so check what is written in the file; on `bigquery` / `sql` cast in the query (`CAST(item_id AS STRING)`), and on `parquet` fix the type in the file's schema.
 - **A wrong-but-existing `id_column`** — a column that exists but does not hold the entity id passes the presence check at fetch time and fails only here. Check that `features.<side>.id_column` names the same id space as `schema.item_column` / `schema.user_column`.
 
 A blank cell in an integer id column used to cause this, because pandas then infers `float64`. Recotem now writes such a column as integers and logs `id_column_rewritten_as_integers`. A float column without a blank is left as it is, because a catalog may legitimately use `"1.0"`; neither helps with a wrong `id_column`.
@@ -862,14 +864,14 @@ The recipe is unhealthy (`loaded: false`). See `/v1/health/details` for the erro
 
 ### 404 UNKNOWN_USER on /v1/recipes/{name}:recommend
 
-The `user_id` in the request was not present in training data. This is expected for new users. Handle it in your application layer (fall back to popularity-based recommendations, for example). On a model trained with a [`features:`](./recipe-reference#features) block, supplying `user_features` returns a real recommendation for that user instead — see [Serving API — Feature-aware cold start](./serving-api#feature-aware-cold-start).
+The `user_id` in the request was not present in training data. This is expected for new users. Set [`on_unknown_user: popular`](./serving-api#popular-items-for-unknown-users) in the recipe to answer them with popular items, or handle the 404 in your application. On a model trained with a [`features:`](./recipe-reference#features) block, supplying `user_features` returns a real recommendation for that user instead — see [Serving API — Feature-aware cold start](./serving-api#feature-aware-cold-start).
 
 ### 404 on /v1/recipes/{name}:recommend-related
 
 Two distinct codes share this status:
 
 - `UNKNOWN_SEED_ITEMS` — none of the supplied `seed_items` are known to the trained model. Typically a client-side data issue.
-- `NO_CANDIDATES` — at least one seed was known, but the ranker produced no survivors after its internal filtering. Typically a data-distribution issue rather than a client mistake. Every branch of this verb raises it the same way, including both feature-aware cold-start branches, so an empty result is reported identically regardless of which path served the request.
+- `NO_CANDIDATES` — at least one seed was known, but the ranker produced no survivors after its internal filtering. Typically a data-distribution issue rather than a client mistake. Every branch of this verb raises it the same way, including both feature-aware cold-start branches, so an empty result is reported identically regardless of which path served the request. A request with [`candidate_items`](./serving-api#candidate-items) returns `200` with an empty list instead.
 
 ### 422 on any /v1/recipes/{name} verb
 

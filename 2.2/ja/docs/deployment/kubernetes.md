@@ -241,13 +241,20 @@ spec:
         app.kubernetes.io/name: recotem
         app.kubernetes.io/component: serve
     spec:
-      # terminationGracePeriodSeconds >= RECOTEM_DRAIN_SECONDS + 5 (デフォルト 30+5=35)。
+      # terminationGracePeriodSeconds >= preStop の sleep (5) +
+      # RECOTEM_DRAIN_SECONDS (30) + 5。同梱の Helm チャートも同じ 40 です。
       # バンドルされた Helm チャートは 5 秒の preStop スリープを追加するため、デフォルトは 5+30+5=40。
-      terminationGracePeriodSeconds: 35
+      terminationGracePeriodSeconds: 40
       containers:
         - name: serve
           image: ghcr.io/codelibs/recotem:2.1.0
           command: ["recotem", "serve", "--recipes", "/recipes/"]
+          # SIGTERM の前に、kube-proxy がこの Pod を Service から外し終えるのを待つ。
+          # これによりローリングアップデート中に接続が拒否されない。
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep 5"]
           ports:
             - containerPort: 8080
           volumeMounts:
@@ -366,7 +373,7 @@ securityContext:                 # コンテナレベル
 
 ### ローリングアップデートとウォームアップ
 
-各新しい Pod は、`startupProbe` が通過し (`periodSeconds: 5`、`failureThreshold: 60` — 5 分の猶予) readinessProbe が通過する前に、起動時にすべてのアーティファクトを再フェッチして HMAC 検証します。レシピ数が多い場合や大きなアーティファクトがある場合は、`startupProbe` の `failureThreshold` と readiness の `initialDelaySeconds` を増やし、ロールアウトが希望のレプリカ数を下回らないように `maxSurge` / `maxUnavailable` を調整してください。ウォッチャーは各 Pod 内で共有インターバルでポーリングします — `train` が新しいアーティファクトを書き込むと、すべてのレプリカは `RECOTEM_WATCH_INTERVAL` 秒以内にそれを検知します。ホットスワップにロールアウトは不要です。
+各新しい Pod は、`startupProbe` と readinessProbe が通過する前に、起動時にすべてのアーティファクトを再フェッチして HMAC 検証します。この猶予は `examples/k8s/` では 5 分 (`periodSeconds: 5`、`failureThreshold: 60`)、Helm チャートでは **2 分** (`periodSeconds: 10`、`failureThreshold: 12`。`values.yaml` ではなくテンプレートに書かれています) です。レシピ数が多い場合や大きなアーティファクトがある場合は、`startupProbe` の `failureThreshold` と readiness の `initialDelaySeconds` を増やし、ロールアウトが希望のレプリカ数を下回らないように `maxSurge` / `maxUnavailable` を調整してください。ウォッチャーは各 Pod 内で共有インターバルでポーリングします — `train` が新しいアーティファクトを書き込むと、すべてのレプリカは `RECOTEM_WATCH_INTERVAL` 秒以内にそれを検知します。ホットスワップにロールアウトは不要です。
 
 ::: warning 注意 — ネットワークファイルシステムでは属性キャッシュがホットスワップ時間に上乗せされます
 アーティファクトが NFS ベースの `ReadWriteMany` PVC 上にある場合、レイテンシは `RECOTEM_WATCH_INTERVAL` だけでは決まりません。ウォッチャーの `stat` が新しい mtime を見るには、クライアントの属性キャッシュが期限切れになる必要があります。このキャッシュ項は定数ではなく**分布**です。Linux クライアントは通常ファイルの属性を `clamp(file_age/10, acregmin=3 秒, acregmax=60 秒)` の間保持し、書き込みはその窓の任意の位置に落ちるため、長時間アイドルだったファイルが遅く、次のものが速い、ということが起こります。インターバル 10 秒でデフォルトマウントの実測は 7 試行で **1.2 秒～54.5 秒**。同じボリュームを `noac` でマウントするとこの項は消え、4 試行で **1.9 秒～4.2 秒**、ウォッチャのティックのみで押さえられます。`acregmax` + `RECOTEM_WATCH_INTERVAL`（既定値で約 70 秒）で見積もるか、`noac` でマウントしてメタデータの往復が増えることを受け入れてください。
@@ -615,6 +622,10 @@ networkPolicy:
   #   ingressFromPodSelector:
   #     app.kubernetes.io/name: ingress-nginx
   ingressFromPodSelector: {}
+  # ingressFromPodSelector だけではリリースの namespace 内の Pod にしか一致しない。
+  # 別の namespace の Ingress コントローラーを許可するには namespace も指定する。
+  ingressFromNamespaceSelector: {}
+  #   kubernetes.io/metadata.name: ingress-nginx
   # kubelet のプローブは Pod ではなくノードネットワークから発信されるため、
   # podSelector では一致させられない。これは true のままにすること: false にして
   # ingressFromPodSelector を空のままにすると本当の `ingress: []` (deny-all) が
@@ -633,6 +644,14 @@ hpa:
   targetCPUUtilizationPercentage: 70
 ```
 
+### 管理対象レシピのロールバック
+
+`recipes.configMap.managed=true` の場合、レシピの ConfigMap はリリースの一部ではなく Helm フックです。2.2.0 からこのフックは `pre-rollback` でも実行されるため、`helm rollback` は Deployment と一緒にレシピも戻します。Helm は戻し先のリビジョンに保存されたフックを実行するので、古いチャートでインストール・アップグレードしたリビジョンへのロールバックでは、新しいレシピが残ったままになります。
+
+### 稼働中のリリースで HPA を有効にする
+
+`hpa.enabled=true` の場合、チャートは `spec.replicas` を出力しません。最初に有効にするアップグレードでは、このフィールドが削除されることで、HPA が `hpa.minReplicas` まで増やすまでの間、Kubernetes が Deployment を **1 レプリカ**に戻します。負荷の低い時間帯に有効にしてください。それ以降のアップグレードはレプリカ数を変更しません。
+
 ### PodDisruptionBudget は serve だけを対象にします
 
 serve Pod は `app.kubernetes.io/component: serve` を持ち、PDB はこれをセレクタにします。これが効くのは、PDB の許容中断数が `currentHealthy − minAvailable` を**そのセレクタが一致する Pod 全体**に対して計算するからです。スコープを絞らないセレクタでは、train の CronJob Pod が healthy として数えられてしまいます。
@@ -649,7 +668,7 @@ Service のセレクタは意図的に同じスコープにして**いません*
 ### NetworkPolicy: デフォルトは inbound の deny-all ではありません
 
 ::: danger 危険 — チャートのデフォルトでは 8080 への inbound があらゆるソースに開いています
-`ingressFromPodSelector: {}` だけなら ingress ルールはレンダリングされません。しかしデフォルトの `allowKubeletProbes: true` は **`from:` フィールドを持たない**ルールをレンダリングします。Kubernetes の NetworkPolicy API では `from:` の無い ingress ルールは**すべての**ソースに一致します。deny-all の正反対です。inbound の deny-all の正規の形は、`policyTypes` に `Ingress` を含めたうえでの `ingress: []` です。
+`ingressFromPodSelector` と `ingressFromNamespaceSelector` が空なら、それらからは ingress ルールはレンダリングされません。しかしデフォルトの `allowKubeletProbes: true` は **`from:` フィールドを持たない**ルールをレンダリングします。Kubernetes の NetworkPolicy API では `from:` の無い ingress ルールは**すべての**ソースに一致します。deny-all の正反対です。inbound の deny-all の正規の形は、`policyTypes` に `Ingress` を含めたうえでの `ingress: []` です。
 :::
 
 実際に何が入ったかを確認してください。その際、**`ingress` だけでなく `policyTypes` も併せて取得してください**。
@@ -670,7 +689,7 @@ API サーバーは書き込み時に空の `ingress` リストを落とすた�
 `allowKubeletProbes` がデフォルトで `true` なのには理由があります。kubelet のヘルスチェックは Pod ではなく**ノード**のネットワークから発生するため、どんな `podSelector` ルールでも一致させられません。
 
 ::: danger 危険 — `allowKubeletProbes: false` はロールアウト失敗より悪い結果になります
-`ingressFromPodSelector` も空のままだと、チャートは真の inbound deny-all である `ingress: []` をレンダリングします。NetworkPolicy を実際に強制する CNI を使った 3 ノードの実クラスタで適用してから 3 分後の実測:
+2 つの ingress セレクターも空のままだと、チャートは真の inbound deny-all である `ingress: []` をレンダリングします。NetworkPolicy を実際に強制する CNI を使った 3 ノードの実クラスタで適用してから 3 分後の実測:
 
 | | 観測結果 |
 |---|---|
@@ -687,12 +706,16 @@ API サーバーは書き込み時に空の `ingress` リストを落とすた�
 ```yaml
 networkPolicy:
   enabled: true
+  ingressFromNamespaceSelector:             # API を呼んでよい namespace
+    kubernetes.io/metadata.name: ingress-nginx
   ingressFromPodSelector:
-    app.kubernetes.io/name: ingress-nginx   # API を呼んでよい Pod
+    app.kubernetes.io/name: ingress-nginx
   allowKubeletProbes: true
   kubeletCIDRs:                             # プローブの発信元として許すレンジ
     - "10.0.0.0/8"
 ```
+
+`ingressFromPodSelector` だけでは**リリースの namespace 内の** Pod にしか一致しないため、`ingressFromNamespaceSelector` がなければ、別の namespace にインストールした Ingress コントローラーを許可できません。両方を指定すると、ソースは両方に一致する必要があります。namespace セレクターだけを指定すると、その namespace のすべての Pod が許可されます。
 
 `allowKubeletProbes: false` にしてよいのは、ノード発のプローブトラフィック**と**クライアントの双方を許可する別の NetworkPolicy がすでに存在する場合だけです。`ingress: []` はすべてを拒否し、追加型のポリシーだけが戻り道になります。この状況で `kubeletCIDRs` は役に立ちません。テンプレートがこれを読むのは `allowKubeletProbes` が `true` のあいだだけだからです。`kubectl get pods` ではなく実際のリクエストで確認してください。Pod はどちらの場合も健全に見えます。
 
