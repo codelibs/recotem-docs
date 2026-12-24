@@ -1,6 +1,6 @@
 ---
 title: Upgrading Recotem
-description: "Upgrade Recotem to 2.2.0 or 2.1.0: CSV and BigQuery id changes, watcher behaviour, IALS retraining, credential path fixes, and moved CLI exit codes."
+description: "Upgrade Recotem to 2.2.0 or 2.1.0: CSV and numeric id changes, watcher behaviour, IALS retraining, credential path fixes, and moved CLI exit codes."
 ---
 
 # Upgrading
@@ -11,9 +11,9 @@ Version-to-version upgrade paths, what breaks, and what to do about it. Per-rele
 
 ## 2.1.0 → 2.2.0
 
-**No artifact has to be retrained and no existing recipe has to change.** irspack stays at 0.5.2, and the artifact container and signing keys are unchanged. Some things do change at the next retrain, so read [CSV id columns](#csv-id-columns-are-read-as-text), [BigQuery ids](#bigquery-numeric-and-float64-ids-are-written-like-integers) and [Offline scores](#offline-scores-may-shift-once) before you retrain. Upgrading `serve` alone changes what [`exclude_items`](#exclude-items-no-longer-shortens-the-response) returns.
+**No artifact has to be retrained and no existing recipe has to change.** irspack stays at 0.5.2, and the artifact container and signing keys are unchanged. Some things do change at the next retrain, so read [CSV id columns](#csv-id-columns-are-read-as-text), [Numeric ids](#numeric-ids-are-written-as-integers) and [Offline scores](#offline-scores-may-shift-once) before you retrain. Upgrading `serve` alone changes what [`exclude_items`](#exclude-items-no-longer-shortens-the-response) returns, and can drop [item metadata](#numeric-ids-are-written-as-integers) until you retrain.
 
-Upgrade `train` and `serve` in either order, with two exceptions: [integer ids in a column with nulls](#integer-ids-in-a-column-with-nulls-are-written-as-integers), and [new recipe keys and request fields](#new-recipe-keys-and-request-fields), which a server must support before you use them.
+Upgrade `train` and `serve` in either order, with two exceptions: [numeric ids](#numeric-ids-are-written-as-integers) joined to item metadata, and [new recipe keys and request fields](#new-recipe-keys-and-request-fields), which a server must support before you use them.
 
 ### CSV id columns are read as text
 
@@ -25,23 +25,16 @@ The change applies when a recipe is retrained. Check your CSV files first:
 - **Joins across sources can break.** Zero-padded CSV ids no longer match integer ids from another source, such as a Parquet or SQL feature table, or a metadata file keyed `1`. A feature table with no matching id at all aborts training with `feature_axis_error`.
 - **To keep the old parsing**, set an explicit type on the source, for example `dtype: {user_id: int64, item_id: int64}`. `int64` cannot hold blank cells.
 
-Parquet and SQL ids are unchanged; BigQuery is covered [below](#bigquery-numeric-and-float64-ids-are-written-like-integers). Reading very large CSV files is somewhat slower (about 2 seconds more for 3 million rows).
+This section is about CSV files; numeric ids from any source are covered [below](#numeric-ids-are-written-as-integers). Reading very large CSV files is somewhat slower (about 2 seconds more for 3 million rows).
 
-### BigQuery NUMERIC and FLOAT64 ids are written like integers
+### Numeric ids are written as integers
 
-This affects a `bigquery` source whose `user_column`, `item_column` or feature-table `id_column` is `NUMERIC`, `BIGNUMERIC` or `FLOAT64`. 2.1.0 wrote a `NUMERIC` 507 as `507.000000000` and a `FLOAT64` 533 as `533.0`; 2.2.0 writes `507` and `533` (see [ID column types](/2.2/docs/data-sources/bigquery#id-column-types)). A column your query already casts to `INT64` or `STRING` is not affected. The change is in the BigQuery source only: SQL and Parquet write ids as before.
+This affects user and item ids, a feature table's `id_column` and the item metadata id wherever they are in a float or decimal column: Parquet, SQL, BigQuery `NUMERIC` / `BIGNUMERIC` / `FLOAT64`, or a CSV with a numeric `dtype`. That includes an integer column with a null in Parquet or SQL, which is loaded as float. 2.1.0 wrote such ids as `507.0` or `507.000000000`; 2.2.0 writes `507`, and a decimal `1.50` as `1.5` (see [Numeric ids](/2.2/docs/recipe-reference#numeric-ids)). Integer and text columns are not changed, including CSV ids read without a `dtype`.
 
-- **The spelling changes at the next retrain.** A client that adapted to 2.1.0 by sending `507.000000000` or `533.0` gets `404` (`UNKNOWN_USER` or `UNKNOWN_SEED_ITEMS`) from then on. Send `507` or `533` in `user_id`, `seed_items`, `exclude_items` and `candidate_items`; an old-spelled `exclude_items` or `candidate_items` entry matches nothing.
-- **Check the tables joined to these ids.** A Parquet or SQL `features.item` / `features.user` table, or a Parquet `item_metadata` file, still writes decimal ids as `507.000000000` (at the column's scale) and float ids without blanks as `533.0`. Those matched the old BigQuery spelling and no longer do, and neither does a CSV file holding that text. Make those ids strings or integers in the file or query.
-- **What a mismatch does.** A feature table with no matching id is refused: training aborts with `feature_axis_error`. Item metadata silently stops joining, so its fields drop out of responses without an error.
-
-### Integer ids in a column with nulls are written as integers
-
-pandas loads an integer column that holds a null as a float, so 2.1.0 wrote every id in it as `"1.0"` and requests for `"1"` returned `404 UNKNOWN_USER`. 2.2.0 writes `"1"`. For numeric columns (Parquet, SQL, or a CSV with a numeric `dtype`) it logs `id_column_rewritten_as_integers`. CSV id columns are otherwise [read as text](#csv-id-columns-are-read-as-text): they need no rewrite, and a `1.0` written in the file stays `1.0`.
-
-- The change applies when the recipe is retrained. If your client sends `"1.0"` to work around this, change it to `"1"` at the same time.
-- Outside BigQuery, a really float-typed id column is rewritten only while it holds a null. Cast it to a string in the source if its format must not change.
-- If item ids were written as `"10.0"` and the item metadata file also has a null id, 2.2.0 `serve` no longer joins the metadata until the recipe is retrained. **Retrain before upgrading `serve`, or right after.**
+- **User and item ids change at the next retrain.** From then on a client that sends the old spelling gets `404` (`UNKNOWN_USER` or `UNKNOWN_SEED_ITEMS`), including one that adapted to 2.1.0 by sending `1.0`. Send the new spelling in `user_id`, `seed_items`, `exclude_items` and `candidate_items`; an old-spelled `exclude_items` or `candidate_items` entry matches nothing.
+- **Upgrade `serve` and retrain together if item metadata has such ids.** `serve` spells metadata ids when it loads them, and a model keeps the spelling it was trained with. With float or decimal ids in a Parquet metadata file, the two match only when both are on the same version; otherwise the metadata drops out of responses without an error. Retraining first does not avoid this, because a 2.1.0 `serve` cannot join a model trained on 2.2.0 either. **Upgrade `serve`, then retrain these recipes right away.** Their item metadata is missing in between.
+- **Text is not converted.** A CSV interaction, feature or metadata file with `507.0` written in it does not match the numeric id `507` from another source. Write `507` in the file. A feature table with no matching id at all aborts training with `feature_axis_error`.
+- **Check the logs.** A rewritten column logs `id_column_rewritten_as_integers`. A float id of 2^53 or more keeps its old spelling and logs `id_column_precision_lost`. To control how an id is spelled, make it a string in the source.
 
 ### `exclude_items` no longer shortens the response
 
@@ -101,11 +94,11 @@ The 2.1.0 image ships scikit-learn 1.9.0 and the 2.2.0 image ships 1.9.1. Loadin
 
 ### Rollback
 
-Roll `serve` or `train` back on its own if you need to: 2.1.0 loads artifacts trained by 2.2.0. Restore any `output.path` or `item_metadata` edit made after the upgrade, since 2.1.0 only reads them at startup and so picks them up on its next restart.
+Roll `serve` or `train` back on its own if you need to: 2.1.0 loads artifacts trained by 2.2.0. Restore any `output.path` or `item_metadata` edit made after the upgrade, since 2.1.0 only reads them at startup and so picks them up on its next restart. A rolled-back `serve` cannot join Parquet item metadata with [numeric ids](#numeric-ids-are-written-as-integers) to a model trained on 2.2.0; retrain that recipe on 2.1.0.
 
 **Remove the [new keys](#new-recipe-keys-and-request-fields) from your recipes, and stop sending `candidate_items`, before you roll back.** 2.1.0 `serve` skips a recipe file with an unknown key: the recipe is not served, and `/v1/health` stays `200` with only the `skipped` count to show it. 2.1.0 `train` exits 2 on such a file, and 2.1.0 `serve` answers `candidate_items` with `422`.
 
-Retraining a CSV recipe on 2.1.0 brings back the old id spelling, so clients that moved to the new one have to move back.
+Retraining on 2.1.0 brings back the old spelling of CSV and numeric ids, so clients that moved to the new one have to move back.
 
 ---
 

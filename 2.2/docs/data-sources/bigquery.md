@@ -95,7 +95,7 @@ YAML quoting matters: `lookback_days: 30` is `INT64`, `lookback_days: "30"` is `
 
 ## ID column types
 
-IDs are matched as text. This source writes `NUMERIC`, `BIGNUMERIC` and `FLOAT64` values in `user_column`, `item_column` and a feature table's `id_column` the way it writes integers, so no cast is needed:
+IDs are matched as text. A `NUMERIC`, `BIGNUMERIC` or `FLOAT64` id that holds a whole number is written like an integer, so no cast is needed:
 
 | Column type | Value | ID |
 |---|---|---|
@@ -104,13 +104,9 @@ IDs are matched as text. This source writes `NUMERIC`, `BIGNUMERIC` and `FLOAT64
 | `FLOAT64` | 533.0 | `533` |
 | `FLOAT64` | 1.5 | `1.5` |
 
-::: warning Tables joined to these ids
-This spelling applies to the `bigquery` source only. A Parquet or SQL `features.item` / `features.user` table, or a Parquet `item_metadata` file, still writes decimal ids as `507.000000000` (at the column's scale) and float ids without blanks as `533.0`, which do not match `507` or `533`; neither does a CSV file holding that text. A feature table with no matching id is refused: training aborts with `feature_axis_error`. Item metadata silently stops joining. Make those ids strings or integers in the file or query.
-:::
+Every source follows the same [numeric id rule](../recipe-reference#numeric-ids), so these ids match those in Parquet and SQL tables. A `FLOAT64` id of 2^53 or more in magnitude keeps its float spelling (`9007199254740992.0`) and logs `id_column_precision_lost`; keep such ids as `INT64` or `STRING` in the table.
 
-A `FLOAT64` id of 2^53 or more in magnitude has already lost digits. It keeps its float spelling (`9007199254740992.0`) and the run logs `id_column_precision_lost`; keep such ids as `INT64` or `STRING` in the table.
-
-Other columns, feature values included, are not converted. 2.1.0 wrote these ids as `507.000000000` and `533.0`; see [Upgrading](../upgrading#bigquery-numeric-and-float64-ids-are-written-like-integers).
+Other columns, feature values included, are not converted. 2.1.0 wrote these ids as `507.000000000` and `533.0`; see [Upgrading](../upgrading#numeric-ids-are-written-as-integers).
 
 ## GA4 events_* pattern
 
