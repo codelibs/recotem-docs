@@ -709,7 +709,7 @@ networkPolicy:
   ingressFromNamespaceSelector:             # API を呼んでよい namespace
     kubernetes.io/metadata.name: ingress-nginx
   ingressFromPodSelector:
-    app.kubernetes.io/name: ingress-nginx   # API を呼んでよい Pod
+    app.kubernetes.io/name: ingress-nginx
   allowKubeletProbes: true
   kubeletCIDRs:                             # プローブの発信元として許すレンジ
     - "10.0.0.0/8"
