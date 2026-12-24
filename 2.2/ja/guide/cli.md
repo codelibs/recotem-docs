@@ -1,11 +1,62 @@
 ---
 title: CLI リファレンス
-description: Recotem の全 6 コマンド、フラグ、および使用例。
+description: Recotem の全 7 コマンド、フラグ、および使用例。
 ---
 
 # CLI リファレンス
 
-Recotem は 6 つのコマンドを提供します。各コマンドは独立したプロセスとして動作し、スケジューラや CI システムが利用できる明確な終了コードを返します。オプションの全一覧は `recotem <command> --help` でいつでも確認できます。
+Recotem は 7 つのコマンドを提供します。各コマンドは独立したプロセスとして動作し、スケジューラや CI システムが利用できる明確な終了コードを返します。オプションの全一覧は `recotem <command> --help` でいつでも確認できます。
+
+---
+
+## `recotem init`
+
+ヘッダー行を持つローカルのユーザー×アイテムのインタラクション CSV から、最初のレシピを書き出します。ファイルを読んでカラムと設定を選ぶため、書き出したレシピは編集せずに `recotem train` で実行できます。
+
+```bash
+recotem init <interactions.csv> [flags]
+```
+
+| フラグ | デフォルト | 説明 |
+|---|---|---|
+| `--user-column <name>` | 自動検出 | ユーザー ID のカラム。 |
+| `--item-column <name>` | 自動検出 | アイテム ID のカラム。 |
+| `--time-column <name>` | 自動検出 (任意) | タイムスタンプのカラム。 |
+| `--output <path>` | `recipe.yaml` | 書き出すレシピファイル。`.yaml` で終わる必要があります。 |
+| `--force` | false | 既存のレシピファイルを上書きします。 |
+
+カラムのフラグを指定しない場合、大文字小文字と記号を無視してカラム名を照合します (`UserID` は `user_id` に一致します)。
+
+- **ユーザー:** `user_id`、`user`、`uid`、`customer_id`、`visitor_id`、`member_id`
+- **アイテム:** `item_id`、`item`、`iid`、`product_id`、`movie_id`、`content_id`、`article_id`
+- **時刻:** `timestamp`、`time`、`datetime`、`date`、`ts`、`created_at`、`event_time`、`event_timestamp`
+
+ユーザーとアイテムは、一致するカラムがちょうど 1 つ必要です。時刻カラムは、一致が 0 件または複数の場合は使いません。
+
+レシピ名は CSV のファイル名から決まります。`IALS`、`CosineKNN`、`TopPop` を 20 トライアル探索し、カットオフ 20 (アイテム数がそれより少なければアイテム数) の `ndcg` で評価します。分割は時刻カラムがあれば `time_user`、なければ `random` で、各ユーザーのアイテムの 0.2 をホールドアウトします (5 種類以上のアイテムを持つユーザーがいない場合は割合を上げます)。数値のタイムスタンプには `time_unit` を設定し、モデルは `./artifacts/<name>.recotem` に書き出します。
+
+CSV のパスは指定したとおりに書き込まれます。相対パスは `recotem train` を実行するディレクトリを基準に解決されるため、以降の手順は同じディレクトリで実行してください。
+
+**例:**
+
+```bash
+recotem init purchases.csv
+# Wrote recipe.yaml (name: purchases)
+#   user column: user_id
+#   item column: item_id
+#   time column: timestamp (unit: s)
+#
+# Next, from this directory:
+#   recotem keygen --type signing
+#   export RECOTEM_SIGNING_KEYS=...  # the env_entry line keygen prints
+#   recotem validate recipe.yaml
+#   recotem train recipe.yaml
+#   recotem serve --recipes .
+#
+# Guide: https://recotem.org/2.2/guide/
+```
+
+終了コード: 入力ファイルがない、1 つのカラムを 2 つの役割に指定した、レシピに書けないパスやカラム名 (`${`、またはパス中の `::`) は **2**。データを使えない場合 (ファイルを読めない、ユーザーまたはアイテムのカラムを選べない、指定したカラムがない、2 種類以上のアイテムを持つユーザーがいない、`--time-column` を解釈できない) は **3**。`--output` が `.yaml` で終わらない、入力ファイルと同じ、`--force` なしで既に存在する、または書き込めない場合は **8**。
 
 ---
 
@@ -111,7 +162,7 @@ recotem validate <recipe.yaml>
 3. ソースのオプションの `probe()` メソッドを実行します。
    - **ローカル / オブジェクトストレージパス** (`file`、`s3://`、`gs://`、`az://`) — ファイルの存在を確認します。
    - **HTTP / HTTPS パス** — SSRF ホスト公開チェックを実行します (バイト上限、リダイレクトスキームポリシー、`sha256` 検証はフェッチ時に発動します)。
-   - **BigQuery** — ADC、プロジェクトアクセス、SQL/パラメータ構文を検証する無料のドライランクエリを実行します。
+   - **BigQuery** — ADC、プロジェクトアクセス、SQL/パラメータ構文を検証する無料のドライランクエリを実行し、クエリが処理する[推定バイト数](/2.2/ja/docs/data-sources/bigquery#recotem-validate-の推定値)を表示します。`source.maximum_bytes_billed` を超える場合は警告します。
    - **SQL** — 接続を開いて軽微な疎通確認クエリを実行します。
 
 ::: tip ヒント — 全体が読み込まれるのは `item_metadata` だけです

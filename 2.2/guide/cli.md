@@ -1,11 +1,62 @@
 ---
 title: CLI Reference
-description: All six Recotem commands, their flags, and usage examples.
+description: All seven Recotem commands, their flags, and usage examples.
 ---
 
 # CLI Reference
 
-Recotem exposes six commands. Each is a self-contained process with well-defined exit codes that schedulers and CI systems can act on. Run `recotem <command> --help` for the full option list at any time.
+Recotem exposes seven commands. Each is a self-contained process with well-defined exit codes that schedulers and CI systems can act on. Run `recotem <command> --help` for the full option list at any time.
+
+---
+
+## `recotem init`
+
+Writes a starter recipe for a local CSV of user-item interactions that has a header row. It reads the file to choose the columns and settings, so that `recotem train` can run the recipe without edits.
+
+```bash
+recotem init <interactions.csv> [flags]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--user-column <name>` | detected | Column holding user ids. |
+| `--item-column <name>` | detected | Column holding item ids. |
+| `--time-column <name>` | detected, optional | Column holding timestamps. |
+| `--output <path>` | `recipe.yaml` | Recipe file to write. Must end in `.yaml`. |
+| `--force` | false | Overwrite an existing recipe file. |
+
+Without the column flags, names are matched ignoring case and punctuation (`UserID` matches `user_id`):
+
+- **User:** `user_id`, `user`, `uid`, `customer_id`, `visitor_id`, `member_id`
+- **Item:** `item_id`, `item`, `iid`, `product_id`, `movie_id`, `content_id`, `article_id`
+- **Time:** `timestamp`, `time`, `datetime`, `date`, `ts`, `created_at`, `event_time`, `event_timestamp`
+
+Exactly one column must match for the user and for the item. The time column is left out when none or several match.
+
+The recipe is named after the CSV file and tries `IALS`, `CosineKNN` and `TopPop` over 20 trials, scored by `ndcg` at a cutoff of 20 (or the number of items, if smaller). It splits by `time_user` when there is a time column and `random` otherwise, holds out 0.2 of each user's items (more when no user has five different items), sets `time_unit` for numeric timestamps, and writes the model to `./artifacts/<name>.recotem`.
+
+The CSV path is written as you gave it. A relative path resolves from the directory `recotem train` runs in, so run the next steps from the same directory.
+
+**Example:**
+
+```bash
+recotem init purchases.csv
+# Wrote recipe.yaml (name: purchases)
+#   user column: user_id
+#   item column: item_id
+#   time column: timestamp (unit: s)
+#
+# Next, from this directory:
+#   recotem keygen --type signing
+#   export RECOTEM_SIGNING_KEYS=...  # the env_entry line keygen prints
+#   recotem validate recipe.yaml
+#   recotem train recipe.yaml
+#   recotem serve --recipes .
+#
+# Guide: https://recotem.org/2.2/guide/
+```
+
+Exit codes: **2** for a missing input file, one column passed for two roles, or a path or column name a recipe cannot hold (`${`, or `::` in the path). **3** when the data cannot be used: unreadable file, a user or item column that cannot be chosen, a named column that is not there, no user with two different items, or a `--time-column` that does not parse. **8** when `--output` does not end in `.yaml`, is the input file, already exists without `--force`, or cannot be written.
 
 ---
 
@@ -111,7 +162,7 @@ What it does:
 3. Runs the source's optional `probe()` method:
    - **Local / object-storage paths** (`file`, `s3://`, `gs://`, `az://`) — confirms the file exists.
    - **HTTP / HTTPS paths** — runs the SSRF host-publicity check (the full byte cap, redirect-scheme policy, and `sha256` verification only fire at fetch time).
-   - **BigQuery** — issues a free dry-run query that validates ADC, project access, and SQL/parameter syntax.
+   - **BigQuery** — issues a free dry-run query that validates ADC, project access, and SQL/parameter syntax, and prints the [estimated bytes](/2.2/docs/data-sources/bigquery#estimate-from-recotem-validate) the query would process, with a warning when that is over `source.maximum_bytes_billed`.
    - **SQL** — opens a connection and runs a trivial liveness query.
 
 ::: tip `item_metadata` is the one block read in full

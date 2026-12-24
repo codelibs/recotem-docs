@@ -818,7 +818,7 @@ It is fatal rather than a warning because the failure is otherwise **silent**: e
 
 Two causes account for essentially all occurrences:
 
-- **Id dtype mismatch** — what the sample above shows: one side reads `1.0` while the other carries `"1"`. Pin the type at the source rather than cleaning the data. A `csv` source already [reads id columns as text](./data-sources/csv#id-columns-are-read-as-text), so check what is written in the file; on `bigquery` / `sql` cast in the query (`CAST(item_id AS STRING)`), and on `parquet` fix the type in the file's schema.
+- **Id dtype mismatch** — what the sample above shows: one side reads `1.0` while the other carries `"1"`. Pin the type at the source rather than cleaning the data. A `csv` source already [reads id columns as text](./data-sources/csv#id-columns-are-read-as-text), so check what is written in the file; on `sql` cast in the query (`CAST(item_id AS STRING)`), on `bigquery` see [ID column types](./data-sources/bigquery#id-column-types) (`NUMERIC` and `FLOAT64` ids are already written like integers), and on `parquet` fix the type in the file's schema.
 - **A wrong-but-existing `id_column`** — a column that exists but does not hold the entity id passes the presence check at fetch time and fails only here. Check that `features.<side>.id_column` names the same id space as `schema.item_column` / `schema.user_column`.
 
 A blank cell in an integer id column used to cause this, because pandas then infers `float64`. Recotem now writes such a column as integers and logs `id_column_rewritten_as_integers`. A float column without a blank is left as it is, because a catalog may legitimately use `"1.0"`; neither helps with a wrong `id_column`.

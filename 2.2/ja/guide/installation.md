@@ -31,7 +31,7 @@ ERROR: No matching distribution found for irspack==0.5.2
 recotem --help
 ```
 
-`train`、`serve`、`inspect`、`validate`、`schema`、`keygen` の 6 つのコマンドの一覧が表示されるはずです。シェルが `recotem` を見つけられない場合、パッケージが `PATH` に含まれていない仮想環境にインストールされています。先に環境をアクティベートするか、`python -m recotem --help` で実行してください。
+`init`、`train`、`serve`、`inspect`、`validate`、`schema`、`keygen` の 7 つのコマンドの一覧が表示されるはずです。シェルが `recotem` を見つけられない場合、パッケージが `PATH` に含まれていない仮想環境にインストールされています。先に環境をアクティベートするか、`python -m recotem --help` で実行してください。
 
 ### オプションエクストラ
 

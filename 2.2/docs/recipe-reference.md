@@ -288,7 +288,7 @@ An interaction id that is absent from the feature table is not an error: it enco
 
 Two causes account for essentially all of these:
 
-- An **id dtype mismatch**: one side reads `1.0` while the other carries `"1"`. Pin the type at the source: on `bigquery` / `sql` cast in the query. A `csv` source already reads its id columns as text, so check what is written in the file — a `1.0` there stays `1.0`. On other sources, a blank cell that widens an integer id column to `float64` is undone for you; a float column without one is left as it is, since its ids may really be `"1.0"`.
+- An **id dtype mismatch**: one side reads `1.0` while the other carries `"1"`. Pin the type at the source: on `bigquery` / `sql` cast in the query (`bigquery` already [writes `NUMERIC` and `FLOAT64` ids like integers](./data-sources/bigquery#id-column-types)). A `csv` source already reads its id columns as text, so check what is written in the file — a `1.0` there stays `1.0`. On other sources, a blank cell that widens an integer id column to `float64` is undone for you; a float column without one is left as it is, since its ids may really be `"1.0"`.
 - An `id_column` naming a **wrong-but-existing column**, which passes the presence check at fetch time and fails only at encode time.
 
 Coverage is logged per side per phase as `feature_axis_coverage` (`side`, `matched`, `total`). See [Operations — recotem train exits 4 with feature_axis_error](./operations#recotem-train-exits-4-with-feature-axis-error).

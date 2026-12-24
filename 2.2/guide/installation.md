@@ -31,7 +31,7 @@ Verify the install worked:
 recotem --help
 ```
 
-You should see a list of six commands: `train`, `serve`, `inspect`, `validate`, `schema`, and `keygen`. If the shell cannot find `recotem`, the package was installed into a virtual environment that is not on your `PATH`. Activate the environment first, or run `python -m recotem --help`.
+You should see a list of seven commands: `init`, `train`, `serve`, `inspect`, `validate`, `schema`, and `keygen`. If the shell cannot find `recotem`, the package was installed into a virtual environment that is not on your `PATH`. Activate the environment first, or run `python -m recotem --help`.
 
 ### Optional extras
 

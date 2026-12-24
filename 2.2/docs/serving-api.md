@@ -359,7 +359,7 @@ Stub entries for recipes whose artifact or YAML failed to load at startup are ex
 
 | Field | Type | Description |
 |---|---|---|
-| `name` | string | Recipe name (stem of the recipe YAML file). |
+| `name` | string | Recipe name (the recipe's `name:` key). |
 | `model_version` | string | `sha256:<64-hex>` digest of the artifact. |
 | `loaded_at` | string (ISO 8601) | Timestamp when the artifact was loaded into memory. |
 | `supported_verbs` | string[] | Colon-verbs this recipe supports. Depends on the recipe `kind`. |
@@ -661,20 +661,16 @@ curl -s http://localhost:8080/v1/metrics \
 
 ## Item exclusion
 
-`exclude_items` is a **post-filter, not a constraint on the ranker.** The model is asked for exactly `limit` items, and any of those that appear in `exclude_items` are then dropped. Excluded items are **not** backfilled, so a response can be **shorter than `limit`** — by however many of the excluded ids happened to rank inside the top `limit`:
+`exclude_items` removes ids from the result, and the next best items take their place:
 
 ```
 limit=5, no exclude          -> 5 items  ["40", "3", "beta", "mmm", "aaa"]
-limit=5, excluding the top 2 -> 3 items  ["beta", "mmm", "aaa"]
+limit=5, excluding the top 2 -> 5 items  ["beta", "mmm", "aaa", "17", "zeta"]
 ```
 
-This is the behaviour on all four inference verbs, including each element of the two batch verbs. Ids in `exclude_items` that the model never ranked are simply no-ops.
+A response holds fewer than `limit` items only when not enough others are eligible, for example with a small catalog, a short `candidate_items` list, or a user who has already interacted with most items. This is the behaviour on all four inference verbs, including each element of the two batch verbs. Ids in `exclude_items` that the model does not know are ignored.
 
-::: warning Plan for the shortfall client-side
-The common case — "don't recommend what this user already bought" — is exactly the case where exclusions are *likely* to rank highly, so a short response is not a rare edge. If you need a full page of `n` items, request `limit = n + len(exclude_items)` and trim the response yourself. There is no server-side option to backfill.
-:::
-
-Note the contrast with `:recommend-related`'s own seed handling: the seed items *are* removed inside the ranker, so it **does** backfill around them and you still get `limit` items. Seed removal is the server's own business and is invisible in the count; a client-requested `exclude_items` is not.
+Servers older than 2.2.0 do not backfill: they remove the excluded ids from the top `limit` items, so the response can be shorter.
 
 ---
 
@@ -690,7 +686,7 @@ Note the contrast with `:recommend-related`'s own seed handling: the seed items 
 - At most 1000 ids. Ids the model does not know are ignored, and duplicates are removed.
 - `[]`, or a list with no known id, returns `"items": []`.
 - It does not turn an error about the *request subject* into an empty list: `UNKNOWN_USER` and `UNKNOWN_SEED_ITEMS` are unchanged.
-- `exclude_items` still filters afterwards, so a response can be shorter than `limit`.
+- `exclude_items` applies on top: the response holds the best `limit` candidates that are not excluded.
 
 Without the field, behaviour is unchanged. A server older than 2.2.0 rejects it with `422`.
 

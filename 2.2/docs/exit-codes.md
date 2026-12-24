@@ -5,7 +5,7 @@ description: "Reference for Recotem CLI exit codes and error classes from recote
 
 # Exit Codes & Errors
 
-`recotem train`, `recotem serve`, `recotem inspect`, and `recotem validate` all map exceptions to a small set of well-defined exit codes. Use these in CI, cron wrappers, and Kubernetes Job restart logic instead of grepping stderr.
+`recotem train`, `recotem serve`, `recotem inspect`, `recotem validate`, and `recotem init` all map exceptions to a small set of well-defined exit codes. Use these in CI, cron wrappers, and Kubernetes Job restart logic instead of grepping stderr.
 
 ## Exit code table
 
@@ -54,6 +54,7 @@ An exception was raised that does not map to any domain error class. This typica
 - `--dev-allow-unsigned` passed without the companion `--i-understand-this-loads-arbitrary-code` flag (maps to exit 8, not 2 — see ConfigError below).
 - `source.path` or `item_metadata.path` using a disallowed scheme (e.g. a chained `::` fsspec protocol, or `memory://`).
 - An embedded URI credential (username or password in a URI) was detected.
+- `recotem init` was given one column for two roles, or a path or column name a recipe cannot hold. A missing input file is a usage error, also exit 2.
 
 **Recommended action:** Fix the recipe YAML or the `--env-var` values. This is a persistent configuration error — do not retry without a fix.
 
@@ -64,6 +65,7 @@ An exception was raised that does not map to any domain error class. This typica
 `DataSourceError` is raised by the data source layer. Common causes:
 
 - CSV or Parquet format error (malformed file, wrong delimiter, encoding issue).
+- [`recotem init`](/2.2/guide/cli#recotem-init) cannot use the CSV, for example because it cannot tell which column holds the user or item ids.
 - A required column is missing from the source data.
 - A local-FS path referenced in the recipe does not exist or is not readable.
 - A BigQuery schema mismatch (column name or type does not match the recipe's expected schema).
@@ -168,6 +170,7 @@ Common causes:
 - `recotem inspect` invoked without `RECOTEM_SIGNING_KEYS` and without `--dev-allow-unsigned`.
 - `--dev-allow-unsigned` passed when `RECOTEM_ENV` is not `development` (gate check).
 - `--dev-allow-unsigned` passed without the companion `--i-understand-this-loads-arbitrary-code` flag.
+- `recotem init --output` does not end in `.yaml`, is the input file, already exists without `--force`, or cannot be written.
 - `RECOTEM_MAX_PAYLOAD_BYTES` > `RECOTEM_MAX_ARTIFACT_BYTES` (misconfiguration raises at serve startup).
 - Bind port is already in use or permission denied (`EADDRINUSE`, `EACCES`, `EADDRNOTAVAIL`).
 - The per-recipe training lock path cannot be created or opened for lack of filesystem permission (`EACCES` / `EPERM`), raising `LockPermissionError`. This is deliberately **not** exit 6 — see the `--fail-on-busy` interaction section below.
