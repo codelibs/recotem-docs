@@ -59,6 +59,8 @@ source:
 
 Parquet sources accept only `path` and the optional `sha256` integrity pin. `delimiter`, `encoding`, `header`, and `dtype` are not valid keys on a parquet source and will fail recipe load.
 
+A whole number in a float or decimal id column is written like an integer: see [Numeric ids](../recipe-reference#numeric-ids).
+
 ## Path schemes
 
 Path schemes for `source.path`, `item_metadata.path`, and each
@@ -215,7 +217,7 @@ The `csv` source reads `schema.user_column`, `schema.item_column` and the `id_co
 Earlier releases let pandas infer the type, so `00001` became `1`. See [Upgrading](../upgrading#csv-id-columns-are-read-as-text) before retraining a model whose ids look like numbers.
 :::
 
-This applies to CSV only. Parquet, SQL and BigQuery ids keep the type the source gives them.
+Reading as text applies to CSV only. For other sources, and for a CSV column that `dtype` makes numeric, see [Numeric ids](../recipe-reference#numeric-ids).
 
 ## dtype overrides
 

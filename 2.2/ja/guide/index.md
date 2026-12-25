@@ -54,9 +54,23 @@ Recotem は、専任の ML エンジニアや複雑なデータインフラが�
 
 3. **`recotem serve` を実行する。** 1 つのコマンドが HTTP サーバーを起動し、アーティファクトを読み込んで `POST /v1/recipes/{name}:recommend` (および関連 verb エンドポイント) リクエストに応答します。再学習すればサーバーが自動更新されます。
 
+## 手元の CSV から始める (任意)
+
+最初のレシピは手で書く代わりに、ヘッダー行を持つインタラクション CSV から [`recotem init`](/2.2/ja/guide/cli#recotem-init) で書き出せます。Recotem を[インストール](/2.2/ja/guide/installation)したら、学習を実行するディレクトリで次を実行します。
+
+```bash
+recotem init purchases.csv       # recipe.yaml を書き出す
+recotem keygen --type signing    # 表示される env_entry の行を export する
+recotem validate recipe.yaml
+recotem train recipe.yaml
+recotem serve --recipes .
+```
+
+レシピ内の相対パスは、レシピのあるディレクトリではなく `recotem train` を実行するディレクトリを基準に解決されます。`serve --recipes .` はそのディレクトリのすべての `*.yaml` を読み込むため、ほかの YAML ファイルは置かないでください。
+
 ## 次のステップ
 
 - [インストール](/2.2/ja/guide/installation) — pip と Docker のセットアップ、鍵の生成
 - [チュートリアル](/2.2/ja/guide/tutorial/) — 実際の購買ログデータセットを使ったエンドツーエンドの例
 - [レシピの基本](/2.2/ja/guide/recipe-basics) — レシピファイルの各セクションを理解する
-- [CLI リファレンス](/2.2/ja/guide/cli) — 全 6 コマンドとそのフラグ
+- [CLI リファレンス](/2.2/ja/guide/cli) — 全 7 コマンドとそのフラグ

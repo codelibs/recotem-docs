@@ -59,6 +59,8 @@ source:
 
 Parquet ソースは `path` と任意の `sha256` 整合性ピンのみ受け付けます。`delimiter`、`encoding`、`header`、`dtype` は Parquet ソースの有効なキーではなく、レシピのロードが失敗します。
 
+浮動小数型や小数型の ID カラムに入った整数値は、整数と同じ表記になります。[数値の ID](../recipe-reference#数値の-id) を参照してください。
+
 ## パススキーム
 
 `source.path`、`item_metadata.path`、および各 `features.<side>.source.path` のパススキームは明示的な許可リストに限定されます: ベアローカルパス、`file://`、`s3://`、`gs://`、`az://`、`abfs(s)://`、`http://`、`https://`。チェーンされた fsspec プロトコル (`::` を含む) は拒否されます。この許可リストにない新規またはベンダー固有のスキームは、見落としによって許可されるのではなくデフォルトで拒否されます。
@@ -135,7 +137,7 @@ curl -sL <url> | shasum -a 256
 以前のリリースは pandas の型推論に任せていたため、`00001` は `1` になりました。ID が数値のように見えるモデルを再学習する前に、[アップグレード](../upgrading#csv-の-id-カラムは文字列として読み込まれます)を参照してください。
 :::
 
-対象は CSV だけです。Parquet、SQL、BigQuery の ID はソースが返す型のままです。
+文字列として読み込むのは CSV だけです。ほかのソースと、`dtype` で数値にした CSV のカラムについては、[数値の ID](../recipe-reference#数値の-id) を参照してください。
 
 ## dtype の上書き
 

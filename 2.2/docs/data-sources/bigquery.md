@@ -95,7 +95,18 @@ YAML quoting matters: `lookback_days: 30` is `INT64`, `lookback_days: "30"` is `
 
 ## ID column types
 
-IDs are matched as text. A `NUMERIC` ID is written with its decimals (`507.000000000`) and a `FLOAT64` ID as `533.0`, so requests for `507` or `533` return 404. Cast such columns in the query, for example `CAST(item_id AS INT64) AS item_id`, or to `STRING` if the values are not whole numbers.
+IDs are matched as text. A `NUMERIC`, `BIGNUMERIC` or `FLOAT64` id that holds a whole number is written like an integer, so no cast is needed:
+
+| Column type | Value | ID |
+|---|---|---|
+| `NUMERIC` / `BIGNUMERIC` | 507 | `507` |
+| `NUMERIC` / `BIGNUMERIC` | 1.500000000 | `1.5` |
+| `FLOAT64` | 533.0 | `533` |
+| `FLOAT64` | 1.5 | `1.5` |
+
+Every source follows the same [numeric id rule](../recipe-reference#numeric-ids), so these ids match those in Parquet and SQL tables. A `FLOAT64` id of 2^53 or more in magnitude keeps its float spelling (`9007199254740992.0`) and logs `id_column_precision_lost`; keep such ids as `INT64` or `STRING` in the table.
+
+Other columns, feature values included, are not converted. 2.1.0 wrote these ids as `507.000000000` and `533.0`; see [Upgrading](../upgrading#numeric-ids-are-written-as-integers).
 
 ## GA4 events_* pattern
 
@@ -185,7 +196,7 @@ Map the output columns in `schema` exactly as in the `page_location` example abo
 
 ## Serving and recommending
 
-Once `recotem train` has written a signed artifact, point `recotem serve` at a directory of recipes and call the recipe's `:recommend` endpoint. The recipe `name` is the stem of the recipe YAML filename:
+Once `recotem train` has written a signed artifact, point `recotem serve` at a directory of recipes and call the recipe's `:recommend` endpoint. `{name}` is the value of the recipe's `name:` key, not the YAML filename:
 
 ```bash
 curl -X POST http://localhost:8080/v1/recipes/{name}:recommend \
@@ -216,9 +227,21 @@ source:
 
 - Write it as a YAML integer, `1` or more. A quoted value, a float or a `${...}` expansion is rejected.
 - The limit is per query job, not per run. A `features.*.source` of type `bigquery` runs its own query and takes its own limit.
-- `recotem validate` (a dry run, not billed) and `recotem serve` are not affected.
+- `recotem validate` (a dry run, not billed) does not fail on it; it [warns](#estimate-from-recotem-validate) when the estimate is over. `recotem serve` is not affected.
 - It is left out of `recipe_hash`, so adding or changing it needs no retrain.
 - A server older than 2.2.0 rejects a recipe that carries it. Upgrade `serve` before adding it to a recipe in a shared recipes directory.
+
+### Estimate from `recotem validate`
+
+`recotem validate` prints how many bytes BigQuery's dry run expects each query to process, one line per `bigquery` source (`source` and `features.*.source`), and warns when the estimate is over that source's `maximum_bytes_billed`:
+
+```
+DataSource: probe OK (bigquery) [source]
+Estimated bytes processed: 12.3 GiB (13207024435 bytes) [source]
+WARNING: the estimate is over source.maximum_bytes_billed (953.7 MiB (1000000000 bytes)); BigQuery is likely to refuse this query during `recotem train` [source]
+```
+
+The warning does not change the exit code. If BigQuery returns no estimate, the line reads `Estimated bytes processed: not reported by BigQuery`.
 
 ### `RECOTEM_BQ_TIMEOUT_SECONDS`
 
@@ -279,6 +302,6 @@ Use this setting when the service account is expected to hold `bigquery.readSess
 ## Notes
 
 - `recotem validate recipes/my_recipe.yaml` probes ADC authentication and submits the query as a BigQuery dry-run job (`use_query_cache=False`) before any training starts. Dry-run jobs are not billed and do not execute the query. The dry-run also validates `query_parameters` types — invalid types surface here rather than at fetch.
-- The dry-run does **not** expose its `total_bytes_processed` estimate to the user. Without [`source.maximum_bytes_billed`](#cost-and-time-limits), a runaway query is bounded only by your project's BigQuery quotas.
+- The dry run's byte estimate is [printed by `recotem validate`](#estimate-from-recotem-validate). Without [`source.maximum_bytes_billed`](#cost-and-time-limits), a runaway query is bounded only by your project's BigQuery quotas.
 - Query results are streamed via the Storage Read API when available. Very large result sets (> 10 M rows) should be pre-aggregated in your data warehouse before handing off to Recotem.
 - `GOOGLE_*` and `GCP_*` env vars are blacklisted from recipe `${...}` expansion (case-insensitive). Cloud credentials must come from ADC, not from the recipe file. `source.query` and `source.query_parameters` are unconditionally exempt from `${...}` expansion regardless of variable name.

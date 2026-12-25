@@ -818,10 +818,10 @@ It is fatal rather than a warning because the failure is otherwise **silent**: e
 
 Two causes account for essentially all occurrences:
 
-- **Id dtype mismatch** — what the sample above shows: one side reads `1.0` while the other carries `"1"`. Pin the type at the source rather than cleaning the data. A `csv` source already [reads id columns as text](./data-sources/csv#id-columns-are-read-as-text), so check what is written in the file; on `bigquery` / `sql` cast in the query (`CAST(item_id AS STRING)`), and on `parquet` fix the type in the file's schema.
+- **Id spelling mismatch** — what the sample above shows: one side has the text `1.0` while the other has `1`. Float and decimal id columns are [written as integers](./recipe-reference#numeric-ids) from every source, so look for a text column: a CSV file with `1.0` written in it, or a string column or query cast that produces it. Fix the value there.
 - **A wrong-but-existing `id_column`** — a column that exists but does not hold the entity id passes the presence check at fetch time and fails only here. Check that `features.<side>.id_column` names the same id space as `schema.item_column` / `schema.user_column`.
 
-A blank cell in an integer id column used to cause this, because pandas then infers `float64`. Recotem now writes such a column as integers and logs `id_column_rewritten_as_integers`. A float column without a blank is left as it is, because a catalog may legitimately use `"1.0"`; neither helps with a wrong `id_column`.
+A blank cell in an integer id column used to cause this, because pandas then infers `float64`. Recotem now writes whole numbers as integers, with or without blanks, and logs `id_column_rewritten_as_integers`. That does not help with a wrong `id_column`.
 
 ::: tip Only zero overlap aborts
 Partial coverage is legitimate and expected: an id absent from the feature table encodes to bias-only and degrades to plain iALS for that one entity, which is the same mechanism that makes cold-start scoring possible. There is deliberately no low-coverage warning threshold — a dtype or `id_column` mistake is a property of the whole column and always lands at exactly 0%, so any threshold above zero would fire on correct configurations. Alert on the `feature_axis_coverage` event (`side`, `matched`, `total`) yourself if you want to track coverage.

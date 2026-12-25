@@ -117,6 +117,10 @@ A `str` parameter can be compared with a `date`, `timestamp` or `timestamptz` co
 
 SQLAlchemy sends a `str` as `VARCHAR`, which PostgreSQL will not compare with those types (SQLSTATE `42883`, or `42804` inside `COALESCE` / `CASE`). On either error Recotem runs the query once more, leaving the type of the string parameters to the server, and logs `sql_query_retry_untyped_parameters`. Queries that succeed the first time are not affected. Before 2.2.0 these comparisons failed, and needed a cast such as `CAST(:since AS timestamp)`.
 
+## ID column types
+
+IDs are matched as text. A whole number in a float or `NUMERIC` / `DECIMAL` column is written like an integer (`507`, not `507.0`), so no cast is needed. See [Numeric ids](../recipe-reference#numeric-ids).
+
 ## Read-only enforcement
 
 The DB user should have `SELECT`-only privileges on the relevant tables. Recotem also issues a session-level read-only command before running the query, as defence in depth:

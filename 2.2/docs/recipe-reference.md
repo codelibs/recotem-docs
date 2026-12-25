@@ -126,6 +126,21 @@ schema:
 | `time_unit` | string | conditional | Required when `time_column` contains integer (numeric) values. One of `s`, `ms`, `us`, `ns`. Omitting this field for a numeric time column raises a `TrainingError` (`code: time_unit_required`) to avoid silent nanosecond interpretation of Unix timestamps. String and datetime columns are unaffected by this field. |
 | `weight_column` | string | no | Numeric column holding each interaction's weight. Must not name the user, item or time column. See [Interaction weights](#interaction-weights). |
 
+### Numeric ids
+
+Ids are matched as text. In `user_column`, `item_column`, a feature table's `id_column` and the item metadata id, a whole number held in a float or decimal column is written like an integer, whichever source it comes from:
+
+| Value in the column | ID |
+|---|---|
+| float `533.0` | `533` |
+| decimal `507.000000000` | `507` |
+| decimal `1.50` | `1.5` |
+| float `1.5` | `1.5` |
+
+Each value is converted on its own, so nulls or fractional values elsewhere in the column make no difference. Integer and text columns are unchanged, and a `csv` source reads id columns as text unless `dtype` makes them numeric. A rewritten column logs `id_column_rewritten_as_integers`.
+
+A float id of 2^53 or more in magnitude may already have lost digits. It keeps its float spelling and logs `id_column_precision_lost`; store such ids as strings in the source.
+
 ### Interaction weights
 
 Without `weight_column`, every `(user, item)` pair counts as 1. With it, the pair carries a weight — a purchase count, or a higher number for a purchase than for a view.
@@ -278,7 +293,7 @@ Each entry in `columns` (`FeatureColumn`):
 
 ### Ids are matched as strings, and zero overlap is fatal
 
-`id_column` values are matched against the interaction data's `schema.item_column` / `schema.user_column` **as strings** — both sides are normalized with `str()` before comparison. So `1` matches `"1"`, but `1.0` does **not** match `"1"`.
+`id_column` values are matched against the interaction data's `schema.item_column` / `schema.user_column` **as strings**, after [numeric ids](#numeric-ids) are written as integers. So a number `1.0` matches `"1"`, but the text `"1.0"` does **not**.
 
 An interaction id that is absent from the feature table is not an error: it encodes to the implicit bias column alone, degrading to plain iALS for that one entity. Partial coverage is expected and legitimate — the vocabulary is built from the whole fetched table precisely so that entities missing from the interaction data stay representable for cold-start scoring.
 
@@ -288,7 +303,7 @@ An interaction id that is absent from the feature table is not an error: it enco
 
 Two causes account for essentially all of these:
 
-- An **id dtype mismatch**: one side reads `1.0` while the other carries `"1"`. Pin the type at the source: on `bigquery` / `sql` cast in the query. A `csv` source already reads its id columns as text, so check what is written in the file — a `1.0` there stays `1.0`. On other sources, a blank cell that widens an integer id column to `float64` is undone for you; a float column without one is left as it is, since its ids may really be `"1.0"`.
+- An **id spelling mismatch**: one side has the text `1.0` while the other has `1`. Float and decimal columns are [written as integers](#numeric-ids) from every source, so look for a text column: a CSV file with `1.0` written in it, or a string column or query cast that produces it. Fix the value there.
 - An `id_column` naming a **wrong-but-existing column**, which passes the presence check at fetch time and fails only at encode time.
 
 Coverage is logged per side per phase as `feature_axis_coverage` (`side`, `matched`, `total`). See [Operations — recotem train exits 4 with feature_axis_error](./operations#recotem-train-exits-4-with-feature-axis-error).
@@ -304,9 +319,9 @@ Coverage is logged per side per phase as `feature_axis_coverage` (`side`, `match
 The `multi_label` distinction matters: `genres: "Action|Zzz"` with `Action` known yields `Action=1` and drops `Zzz` — it is not an all-zero segment. "Row missing" and "value unknown" coincide only for `categorical`.
 
 ::: warning Declare numeric-looking attribute columns as strings at the source
-The same `str()`-matching caveat that applies to `id_column` above also applies to a `categorical` or `multi_label` **value** column — the vocabulary is fit from each value's string rendering, and a serve-time request value is matched the same way. If a blank cell makes pandas infer `float64` for an otherwise-integer column, its vocabulary is trained from `"1990.0"` (a `multi_label` column's tokens the same way), and a serve-time request sending the JSON integer `1990` (matched as `"1990"`) misses every key. One blank cell is enough to flip the whole column to `float64` inference.
+The same `str()`-matching caveat that applies to `id_column` above also applies to a `categorical` or `multi_label` **value** column — the vocabulary is fit from each value's string rendering, and a serve-time request value is matched the same way. If a blank cell makes pandas infer `float64` for an otherwise-integer column, its vocabulary is trained from `"1990.0"` (a `multi_label` column's tokens the same way), and a serve-time request sending the JSON integer `1990` (matched as `"1990"`) misses every key. One blank cell is enough to flip the whole column to `float64` inference. Unlike [ids](#numeric-ids), these values are not rewritten as integers.
 
-Unlike the id axis, this is **not** refused at train time — the column varies across rows, so training stays self-consistent — so pin the type at the source (`dtype: {year: str}` on `csv`; `CAST(... AS STRING)` on `bigquery` / `sql`; fix the schema on `parquet`) exactly as for the id column. The mismatch is not silent, though: at serve time each such miss increments `recotem_v1_feature_unknown_value_total` (labelled by recipe / side / column — see [Operations — Feature-aware iALS sizing](./operations#feature-aware-ials-sizing)), so a spike on a column you expected to match is the signal to check its source dtype. The **id axis** dtype trap is the stricter, train-time analogue: there the same `"1.0"` vs `"1"` mismatch drives coverage to 0% and aborts training with the [zero-overlap refusal](#ids-are-matched-as-strings-and-zero-overlap-is-fatal) (`feature_axis_error`, exit 4) rather than degrading silently at serve time.
+Unlike the id axis, this is **not** refused at train time — the column varies across rows, so training stays self-consistent — so pin the type at the source (`dtype: {year: str}` on `csv`; `CAST(... AS STRING)` on `bigquery` / `sql`; fix the schema on `parquet`). The mismatch is not silent, though: at serve time each such miss increments `recotem_v1_feature_unknown_value_total` (labelled by recipe / side / column — see [Operations — Feature-aware iALS sizing](./operations#feature-aware-ials-sizing)), so a spike on a column you expected to match is the signal to check its source dtype. The **id axis** dtype trap is the stricter, train-time analogue: there a text `"1.0"` vs `"1"` mismatch drives coverage to 0% and aborts training with the [zero-overlap refusal](#ids-are-matched-as-strings-and-zero-overlap-is-fatal) (`feature_axis_error`, exit 4) rather than degrading silently at serve time.
 :::
 
 At serve time, each cold-start feature value supplied to `:recommend` / `:recommend-related` (`user_features`, and each `item_features` seed mapping) is length-capped: a string value longer than **8192 characters** is rejected with `422` (the error names the offending column, never the value). This bounds the `multi_label` tokenization work per request — 8192 characters is generous for a real token list while blocking megabyte-scale amplification. The same cap applies on the batch verbs, but a violation there surfaces as a per-element `VALIDATION_ERROR` inside the `200` batch response rather than failing the whole batch with `422`. Non-string scalar values are unaffected.

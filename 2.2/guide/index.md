@@ -54,9 +54,23 @@ It is a good fit when:
 
 3. **Run `recotem serve`.** One command starts an HTTP server that loads the artifact and answers `POST /v1/recipes/{name}:recommend` (and the related verb endpoints). Retrain and the server updates itself.
 
+## Start from your own CSV (optional)
+
+Instead of writing your first recipe by hand, you can have [`recotem init`](/2.2/guide/cli#recotem-init) write one from a CSV of interactions with a header row. With Recotem [installed](/2.2/guide/installation), run this in the directory you will train in:
+
+```bash
+recotem init purchases.csv       # writes recipe.yaml
+recotem keygen --type signing    # export the env_entry line it prints
+recotem validate recipe.yaml
+recotem train recipe.yaml
+recotem serve --recipes .
+```
+
+Relative paths in the recipe resolve from the directory `recotem train` runs in, not from the directory the recipe is in. `serve --recipes .` loads every `*.yaml` in that directory, so keep other YAML files out of it.
+
 ## Next steps
 
 - [Installation](/2.2/guide/installation) — pip and Docker setup, key generation
 - [Tutorial](/2.2/guide/tutorial/) — end-to-end example with a real purchase log dataset
 - [Recipe Basics](/2.2/guide/recipe-basics) — understand every section of a recipe file
-- [CLI Reference](/2.2/guide/cli) — all six commands and their flags
+- [CLI Reference](/2.2/guide/cli) — all seven commands and their flags

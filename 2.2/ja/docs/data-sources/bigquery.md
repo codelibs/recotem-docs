@@ -95,7 +95,18 @@ YAML のクォートは重要です: `lookback_days: 30` は `INT64`、`lookback
 
 ## ID カラムの型
 
-ID は文字列として照合されます。`NUMERIC` の ID は小数部付き (`507.000000000`)、`FLOAT64` の ID は `533.0` になるため、`507` や `533` へのリクエストは 404 になります。このようなカラムはクエリ内でキャストしてください。例: `CAST(item_id AS INT64) AS item_id`。整数でない値の場合は `STRING` にキャストします。
+ID は文字列として照合されます。整数値を持つ `NUMERIC`、`BIGNUMERIC`、`FLOAT64` の ID は整数と同じ表記になるため、キャストは不要です。
+
+| カラム型 | 値 | ID |
+|---|---|---|
+| `NUMERIC` / `BIGNUMERIC` | 507 | `507` |
+| `NUMERIC` / `BIGNUMERIC` | 1.500000000 | `1.5` |
+| `FLOAT64` | 533.0 | `533` |
+| `FLOAT64` | 1.5 | `1.5` |
+
+どのソースも同じ[数値の ID の規則](../recipe-reference#数値の-id)に従うため、これらの ID は Parquet や SQL のテーブルの ID と一致します。絶対値が 2^53 以上の `FLOAT64` の ID は浮動小数の表記 (`9007199254740992.0`) のままになり、`id_column_precision_lost` がログに記録されます。このような ID はテーブル側で `INT64` か `STRING` として保持してください。
+
+それ以外のカラムは、フィーチャーの値を含めて変換しません。2.1.0 はこれらの ID を `507.000000000` や `533.0` と書き出していました。[アップグレード](../upgrading#数値の-id-は整数表記になる)を参照してください。
 
 ## GA4 events_* パターン
 
@@ -185,7 +196,7 @@ source:
 
 ## サービングとレコメンド
 
-`recotem train` が署名済みアーティファクトを書き出したら、`recotem serve` をレシピのディレクトリに向けて起動し、レシピの `:recommend` エンドポイントを呼び出します。レシピ `name` はレシピ YAML ファイル名のステム（拡張子を除いた部分）です:
+`recotem train` が署名済みアーティファクトを書き出したら、`recotem serve` をレシピのディレクトリに向けて起動し、レシピの `:recommend` エンドポイントを呼び出します。`{name}` は YAML のファイル名ではなく、レシピの `name:` キーの値です:
 
 ```bash
 curl -X POST http://localhost:8080/v1/recipes/{name}:recommend \
@@ -216,9 +227,21 @@ source:
 
 - `1` 以上の YAML の整数で指定します。引用符付きの値、小数、`${...}` の展開は拒否されます。
 - 上限は実行単位ではなくクエリジョブ単位です。`bigquery` の `features.*.source` は別のクエリを実行し、それぞれに上限を指定します。
-- `recotem validate` (課金されないドライラン) と `recotem serve` には影響しません。
+- `recotem validate` (課金されないドライラン) はこの上限で失敗せず、推定値が上限を超える場合は[警告します](#recotem-validate-の推定値)。`recotem serve` には影響しません。
 - `recipe_hash` に含まれないため、追加や変更で再学習は必要ありません。
 - 2.2.0 より古いサーバーはこのキーを含むレシピを拒否します。共有するレシピディレクトリのレシピに追加する前に、`serve` をアップグレードしてください。
+
+### `recotem validate` の推定値
+
+`recotem validate` は、BigQuery のドライランが見積もった各クエリの処理バイト数を、`bigquery` ソース (`source` と `features.*.source`) ごとに 1 行ずつ表示します。推定値がそのソースの `maximum_bytes_billed` を超える場合は警告します。
+
+```
+DataSource: probe OK (bigquery) [source]
+Estimated bytes processed: 12.3 GiB (13207024435 bytes) [source]
+WARNING: the estimate is over source.maximum_bytes_billed (953.7 MiB (1000000000 bytes)); BigQuery is likely to refuse this query during `recotem train` [source]
+```
+
+警告は終了コードを変えません。BigQuery が推定値を返さない場合、行は `Estimated bytes processed: not reported by BigQuery` になります。
 
 ### `RECOTEM_BQ_TIMEOUT_SECONDS`
 
@@ -279,6 +302,6 @@ export RECOTEM_BQ_REQUIRE_STORAGE_API=1
 ## 備考
 
 - `recotem validate recipes/my_recipe.yaml` は学習開始前に ADC 認証をプローブし、クエリを BigQuery のドライランジョブ (`use_query_cache=False`) として送信します。ドライランジョブは課金されず、クエリを実行しません。ドライランは `query_parameters` の型も検証します — 不正な型は取得時ではなくここで表面化します。
-- ドライランは `total_bytes_processed` の推定値をユーザーに公開**しません**。[`source.maximum_bytes_billed`](#コストと時間の上限) を指定しなければ、暴走クエリはプロジェクトの BigQuery クォータによってのみ制限されます。
+- ドライランの推定バイト数は [`recotem validate` が表示します](#recotem-validate-の推定値)。[`source.maximum_bytes_billed`](#コストと時間の上限) を指定しなければ、暴走クエリはプロジェクトの BigQuery クォータによってのみ制限されます。
 - クエリ結果は利用可能な場合に Storage Read API 経由でストリーミングされます。非常に大きな結果セット (> 1,000 万行) は Recotem に渡す前にデータウェアハウスで事前集約してください。
 - `GOOGLE_*` および `GCP_*` 環境変数はレシピの `${...}` 展開からブラックリストされています (大文字小文字を区別しない)。クラウド認証情報はレシピファイルではなく ADC から提供する必要があります。`source.query` と `source.query_parameters` は変数名に関わらず `${...}` 展開から無条件に除外されます。

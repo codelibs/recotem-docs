@@ -128,6 +128,7 @@ This separation means:
 
 | Command | Purpose |
 |---------|---------|
+| `recotem init <interactions.csv>` | Write a starter recipe for a local CSV |
 | `recotem train <recipe.yaml>` | Fetch data, run Optuna search, train best model, sign artifact |
 | `recotem serve --recipes <dir>` | Start FastAPI `/v1/recipes` server with hot-swap |
 | `recotem inspect <artifact>` | Read and verify artifact header (no payload deserialization) |
