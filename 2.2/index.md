@@ -1,15 +1,15 @@
 ---
-title: Recotem 2.2 (in development)
-description: In-development preview of the Recotem 2.2 documentation. For the current stable release, see the main documentation at the site root.
+title: Recotem 2.2
+description: Documentation for Recotem 2.2, kept at a stable URL for readers running that release. For the current stable release, see the main documentation at the site root.
 ---
 
-# Recotem 2.2 (in development)
+# Recotem 2.2
 
-::: warning In-development preview
-This is a preview of the documentation for **Recotem 2.2**, which is still in development. Content may change before release and can differ from the shipped software. For the current stable release, use the main documentation at the [site root](/).
+::: warning Archived version
+This is the documentation for **Recotem 2.2**, kept at a stable URL so that readers running that release keep a copy that matches their software. For the current release, use the main documentation at the [site root](/).
 :::
 
-## Explore the 2.2 preview
+## Explore the 2.2 documentation
 
 - [Guide](/2.2/guide/) — installation, tutorial, CLI, and recipe basics.
 - [Architecture & Reference](/2.2/docs/) — architecture, recipe reference, operations, security, and deployment.

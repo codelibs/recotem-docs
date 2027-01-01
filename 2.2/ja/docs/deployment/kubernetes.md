@@ -154,7 +154,7 @@ spec:
           restartPolicy: OnFailure
           containers:
             - name: train
-              image: ghcr.io/codelibs/recotem:2.1.0
+              image: ghcr.io/codelibs/recotem:2.2.0
               command: ["recotem", "train", "/recipes/my_recipe.yaml"]
               volumeMounts:
                 - name: recipes
@@ -247,7 +247,7 @@ spec:
       terminationGracePeriodSeconds: 40
       containers:
         - name: serve
-          image: ghcr.io/codelibs/recotem:2.1.0
+          image: ghcr.io/codelibs/recotem:2.2.0
           command: ["recotem", "serve", "--recipes", "/recipes/"]
           # SIGTERM の前に、kube-proxy がこの Pod を Service から外し終えるのを待つ。
           # これによりローリングアップデート中に接続が拒否されない。
@@ -572,7 +572,7 @@ Recotem はロックパスごとの最初の発生時に WARNING レベルで `r
 ```yaml
 image:
   repository: ghcr.io/codelibs/recotem
-  tag: "2.1.0"
+  tag: "2.2.0"
   pullPolicy: IfNotPresent
 
 # serve Deployment

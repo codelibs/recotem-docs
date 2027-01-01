@@ -168,8 +168,8 @@ This is the slow step: 13 to 17 minutes and about 1.5 GB of memory on an 8-core 
 
 | Model | NDCG@10 |
 |---|---|
-| `IALS` | **0.301** |
-| `TopPop` (most popular books for everyone) | 0.086 |
+| `IALS` | **0.303** |
+| `TopPop` (most popular books for everyone) | 0.085 |
 
 The personalised model scores about three and a half times as high as popularity. The `TopPop` figure comes from a second run of the same recipe without `features:`, with `algorithms: [TopPop]` and `n_trials: 1`.
 
@@ -192,15 +192,15 @@ curl -sX POST http://localhost:8080/v1/recipes/goodbooks:recommend-related \
 
 ```json
 {
-  "request_id": "aab3635229c8",
+  "request_id": "aa4df2d0279a",
   "recipe": "goodbooks",
-  "model_version": "sha256:eebe6f220dc8…",
+  "model_version": "sha256:f521cf2db2e1…",
   "items": [
-    {"item_id": "17", "score": 0.49207302927970886, "title": "Catching Fire (The Hunger Games, #2)", "authors": "Suzanne Collins"},
-    {"item_id": "20", "score": 0.45300453901290894, "title": "Mockingjay (The Hunger Games, #3)", "authors": "Suzanne Collins"},
-    {"item_id": "2", "score": 0.19207662343978882, "title": "Harry Potter and the Sorcerer's Stone (Harry Potter, #1)", "authors": "J.K. Rowling|Mary GrandPré"},
-    {"item_id": "12", "score": 0.0802781879901886, "title": "Divergent (Divergent, #1)", "authors": "Veronica Roth"},
-    {"item_id": "3", "score": 0.07996198534965515, "title": "Twilight (Twilight, #1)", "authors": "Stephenie Meyer"}
+    {"item_id": "17", "score": 0.49447211623191833, "title": "Catching Fire (The Hunger Games, #2)", "authors": "Suzanne Collins"},
+    {"item_id": "20", "score": 0.455322802066803, "title": "Mockingjay (The Hunger Games, #3)", "authors": "Suzanne Collins"},
+    {"item_id": "2", "score": 0.1918114721775055, "title": "Harry Potter and the Sorcerer's Stone (Harry Potter, #1)", "authors": "J.K. Rowling|Mary GrandPré"},
+    {"item_id": "12", "score": 0.0813031792640686, "title": "Divergent (Divergent, #1)", "authors": "Veronica Roth"},
+    {"item_id": "3", "score": 0.07954154163599014, "title": "Twilight (Twilight, #1)", "authors": "Stephenie Meyer"}
   ]
 }
 ```
@@ -218,15 +218,15 @@ curl -sX POST http://localhost:8080/v1/recipes/goodbooks:recommend \
 
 ```json
 {
-  "request_id": "90101301301b",
+  "request_id": "6f01babee056",
   "recipe": "goodbooks",
-  "model_version": "sha256:eebe6f220dc8…",
+  "model_version": "sha256:f521cf2db2e1…",
   "items": [
-    {"item_id": "172", "score": 0.870171070098877, "title": "Anna Karenina", "authors": "Leo Tolstoy|Louise Maude|Leo Tolstoj|Aylmer Maude"},
-    {"item_id": "67", "score": 0.7919636964797974, "title": "A Thousand Splendid Suns", "authors": "Khaled Hosseini"},
-    {"item_id": "47", "score": 0.7862429618835449, "title": "The Book Thief", "authors": "Markus Zusak"},
-    {"item_id": "94", "score": 0.7118762731552124, "title": "One Hundred Years of Solitude", "authors": "Gabriel García Márquez|Gregory Rabassa"},
-    {"item_id": "291", "score": 0.7108535766601562, "title": "Cutting for Stone", "authors": "Abraham Verghese"}
+    {"item_id": "172", "score": 0.8487298488616943, "title": "Anna Karenina", "authors": "Leo Tolstoy|Louise Maude|Leo Tolstoj|Aylmer Maude"},
+    {"item_id": "47", "score": 0.7848415374755859, "title": "The Book Thief", "authors": "Markus Zusak"},
+    {"item_id": "67", "score": 0.768636167049408, "title": "A Thousand Splendid Suns", "authors": "Khaled Hosseini"},
+    {"item_id": "94", "score": 0.7312015295028687, "title": "One Hundred Years of Solitude", "authors": "Gabriel García Márquez|Gregory Rabassa"},
+    {"item_id": "80", "score": 0.7303605675697327, "title": "The Little Prince", "authors": "Antoine de Saint-Exupéry|Richard Howard|Dom Marcos Barbosa|Melina Karakosta"}
   ]
 }
 ```
@@ -244,15 +244,15 @@ curl -sX POST http://localhost:8080/v1/recipes/goodbooks:recommend-related \
 
 ```json
 {
-  "request_id": "e071b41989a2",
+  "request_id": "64844d341b66",
   "recipe": "goodbooks",
-  "model_version": "sha256:eebe6f220dc8…",
+  "model_version": "sha256:f521cf2db2e1…",
   "items": [
-    {"item_id": "1", "score": 9.758253872860223e-05, "title": "The Hunger Games (The Hunger Games, #1)", "authors": "Suzanne Collins"},
-    {"item_id": "32", "score": 7.819394522812217e-05, "title": "Of Mice and Men", "authors": "John Steinbeck"},
-    {"item_id": "5", "score": 7.530204311478883e-05, "title": "The Great Gatsby", "authors": "F. Scott Fitzgerald"},
-    {"item_id": "20", "score": 7.521422958234325e-05, "title": "Mockingjay (The Hunger Games, #3)", "authors": "Suzanne Collins"},
-    {"item_id": "17", "score": 7.376342546194792e-05, "title": "Catching Fire (The Hunger Games, #2)", "authors": "Suzanne Collins"}
+    {"item_id": "1", "score": 6.350658077280968e-05, "title": "The Hunger Games (The Hunger Games, #1)", "authors": "Suzanne Collins"},
+    {"item_id": "6", "score": 5.9736339608207345e-05, "title": "The Fault in Our Stars", "authors": "John Green"},
+    {"item_id": "20", "score": 4.7463527153013274e-05, "title": "Mockingjay (The Hunger Games, #3)", "authors": "Suzanne Collins"},
+    {"item_id": "17", "score": 4.644966247724369e-05, "title": "Catching Fire (The Hunger Games, #2)", "authors": "Suzanne Collins"},
+    {"item_id": "31", "score": 4.408792665344663e-05, "title": "The Help", "authors": "Kathryn Stockett"}
   ]
 }
 ```
@@ -316,7 +316,7 @@ python check_cold_start.py
 ```
 
 ```
-9 of 1000 suggestions share an author (1%)
+11 of 1000 suggestions share an author (1%)
 ```
 
 One percent means the features are doing nothing here. There is no universal pass mark; also read the suggestions for a few books you know well.

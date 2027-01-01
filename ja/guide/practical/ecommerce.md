@@ -168,9 +168,9 @@ recotem inspect artifacts/online_retail.recotem
 
 | アルゴリズム | NDCG@10 |
 |---|---|
-| `RP3beta` | **0.215** |
-| `IALS` | 0.214 |
-| `CosineKNN` | 0.165 |
+| `IALS` | **0.214** |
+| `RP3beta` | 0.208 |
+| `CosineKNN` | 0.163 |
 | `TopPop` | 0.104 |
 
 NDCG@10 は上位10件のおすすめを評価する指標で、顧客が後で実際に買った商品が含まれ、しかも上位にあるほど高くなります。正解率（%）ではありません。同じデータ、同じ分割で実行した結果どうしでのみ比較できます。
@@ -200,15 +200,15 @@ curl -sX POST http://localhost:8080/v1/recipes/online_retail:recommend \
 
 ```json
 {
-  "request_id": "85100e2e4768",
+  "request_id": "f39daedc56f1",
   "recipe": "online_retail",
-  "model_version": "sha256:f9f77b8f85a9…",
+  "model_version": "sha256:1ee0d440c541…",
   "items": [
-    {"item_id": "22139", "score": 0.02578890689104411, "name": "RETROSPOT TEA SET CERAMIC 11 PC"},
-    {"item_id": "84997C", "score": 0.023552496897414357, "name": "CHILDRENS CUTLERY POLKADOT BLUE"},
-    {"item_id": "22551", "score": 0.022158133628961286, "name": "PLASTERS IN TIN SPACEBOY"},
-    {"item_id": "48194", "score": 0.022059522405983707, "name": "DOORMAT HEARTS"},
-    {"item_id": "22149", "score": 0.021446488499495278, "name": "FELTCRAFT 6 FLOWER FRIENDS"}
+    {"item_id": "22423", "score": 0.2311088591814041, "name": "REGENCY CAKESTAND 3 TIER"},
+    {"item_id": "22139", "score": 0.22140982747077942, "name": "RETROSPOT TEA SET CERAMIC 11 PC"},
+    {"item_id": "22367", "score": 0.18048667907714844, "name": "CHILDRENS APRON SPACEBOY DESIGN"},
+    {"item_id": "22629", "score": 0.17634034156799316, "name": "SPACEBOY LUNCH BOX"},
+    {"item_id": "22551", "score": 0.17608347535133362, "name": "PLASTERS IN TIN SPACEBOY"}
   ]
 }
 ```
@@ -230,15 +230,15 @@ curl -sX POST http://localhost:8080/v1/recipes/online_retail:recommend-related \
 
 ```json
 {
-  "request_id": "450c44f785bf",
+  "request_id": "42d81cf3ca8a",
   "recipe": "online_retail",
-  "model_version": "sha256:f9f77b8f85a9…",
+  "model_version": "sha256:1ee0d440c541…",
   "items": [
-    {"item_id": "22699", "score": 0.004269109157466163, "name": "ROSES REGENCY TEACUP AND SAUCER"},
-    {"item_id": "22697", "score": 0.004136541888683193, "name": "GREEN REGENCY TEACUP AND SAUCER"},
-    {"item_id": "84879", "score": 0.003650872262007739, "name": "ASSORTED COLOUR BIRD ORNAMENT"},
-    {"item_id": "22698", "score": 0.003267707624469963, "name": "PINK REGENCY TEACUP AND SAUCER"},
-    {"item_id": "47566", "score": 0.0031346500883767197, "name": "PARTY BUNTING"}
+    {"item_id": "22699", "score": 0.048097070306539536, "name": "ROSES REGENCY TEACUP AND SAUCER"},
+    {"item_id": "22697", "score": 0.047701187431812286, "name": "GREEN REGENCY TEACUP AND SAUCER"},
+    {"item_id": "22698", "score": 0.04337562620639801, "name": "PINK REGENCY TEACUP AND SAUCER"},
+    {"item_id": "84879", "score": 0.03678714111447334, "name": "ASSORTED COLOUR BIRD ORNAMENT"},
+    {"item_id": "47566", "score": 0.03511004149913788, "name": "PARTY BUNTING"}
   ]
 }
 ```
