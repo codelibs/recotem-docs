@@ -111,6 +111,10 @@ docker compose --env-file .env up -d serve
 `RECOTEM_API_KEYS` が空の場合、サーバーは `RECOTEM_HOST` の設定に関わらず強制的に `127.0.0.1` にバインドします。開発環境でこれを上書きするには、`RECOTEM_ENV` を `development`、`dev`、または `test` に設定した上で `--insecure-no-auth` を渡してください。本番環境では絶対に使用しないでください。
 :::
 
+### gcsfs の利用状況テレメトリ
+
+イメージは `GCSFS_NO_TELEMETRY=true` を設定しているため、gcsfs は Cloud Storage へのリクエストに利用状況ヘッダを付けません。送信する場合は `-e GCSFS_NO_TELEMETRY=false` を指定して実行してください。`pip` でのインストールではこの変数は設定されません。
+
 ### ボリュームのパーミッション (UID 1000)
 
 イメージは `appuser` (UID/GID 1000) として実行されます。コンテナが書き込むホストのバインドマウントディレクトリ (例: `./artifacts/`) は UID 1000 で書き込み可能でなければなりません。

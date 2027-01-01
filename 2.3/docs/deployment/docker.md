@@ -111,6 +111,10 @@ The default bind host is `127.0.0.1`, which only binds loopback and is unreachab
 When `RECOTEM_API_KEYS` is empty the server forces `127.0.0.1` regardless of `RECOTEM_HOST`. To override in a development environment, pass `--insecure-no-auth` with `RECOTEM_ENV` set to `development`, `dev`, or `test`. Never use this in production.
 :::
 
+### gcsfs usage telemetry
+
+The image sets `GCSFS_NO_TELEMETRY=true`, so gcsfs adds no usage header to its Cloud Storage requests. Run with `-e GCSFS_NO_TELEMETRY=false` to send it. A `pip` installation does not set this variable.
+
 ### Volume permissions (UID 1000)
 
 The image runs as `appuser` (UID/GID 1000). Bind-mounted host directories that the container writes to (e.g. `./artifacts/`) must be writable by UID 1000:
