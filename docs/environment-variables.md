@@ -56,7 +56,7 @@ It is enforced in `build_encoder_state` while `recotem train` builds the encoder
 :::
 
 ::: tip `RECOTEM_MAX_BODY_BYTES` and the batch verbs
-The 128 MiB default clears the largest schema-valid *single-verb* body (`:recommend-related` tops out near 52 MiB with maximal cold-start feature mappings) but deliberately not the largest *batch* body: `:batch-recommend` tops out near 196 MiB and `:batch-recommend-related` near 13 GiB — the latter beyond even the 2 GiB clamp. Those are refused with `413`. An operator who genuinely sends batches that large must raise the cap.
+The 128 MiB default clears the largest schema-valid *single-verb* body (`:recommend-related` tops out near 52 MiB with maximal cold-start feature mappings) but deliberately not the largest *batch* body: `:batch-recommend` tops out near 196 MiB and `:batch-recommend-related` near 13 GiB — the latter beyond even the 2 GiB clamp. Those are refused with `413`. These figures were measured before `candidate_items` was added, which makes the largest bodies bigger. An operator who genuinely sends batches that large must raise the cap.
 :::
 
 ## HTTP fetcher
@@ -105,11 +105,12 @@ These variables configure storage paths, locking, metadata field filtering, and 
 
 ## Data source
 
-These variables tune behaviour of specific data sources. They are read only by `recotem train` and only when the corresponding source is used. See the [Data sources](./recipe-reference#source) reference for full context.
+These variables tune behaviour of specific data sources. They are read only by `recotem train` (and by `recotem validate` where noted) and only when the corresponding source is used. See the [Data sources](./recipe-reference#source) reference for full context.
 
 | Variable | Default | Scope | Clamping | Description |
 |---|---|---|---|---|
 | `RECOTEM_BQ_REQUIRE_STORAGE_API` | (unset) | train | — | Truthy values: `1`, `true`, `yes`, `on`. When set, the BigQuery source raises `DataSourceError` (exit 3) instead of silently falling back to the slower REST API when the BigQuery Storage Read API fails (e.g. missing `bigquery.readSessions.create` IAM permission). Use this to surface IAM gaps rather than accepting degraded throughput. |
+| `RECOTEM_BQ_TIMEOUT_SECONDS` | (unset) | train, validate | max 86400 | How long one BigQuery wait — job submission, query execution, or one REST result page — may take, in `train` and in the `validate` dry run. Unset, `0` or a negative value keeps the client library's own deadlines, which can retry for 10 minutes or more. See [BigQuery — Cost and time limits](./data-sources/bigquery#cost-and-time-limits) for what it does not cover. |
 | `RECOTEM_MAX_SQL_ROWS` | `50_000_000` | train | [1_000, 500_000_000] | Hard cap on the number of rows returned by the SQL data source. Exceeding the cap raises `DataSourceError` (exit 3). Caps **row count**, not DataFrame resident memory — see [SQL source — memory bound caveat](./data-sources/sql#notes). |
 | `RECOTEM_SQL_ALLOW_PRIVATE` | (unset) | train | — | Truthy values: `1`, `true`, `yes`, `on`. Opts the SQL source into accepting private/loopback DSN hosts (default deny, for SSRF). Covers every driver-routing form — netloc, `?host=`, `?hostaddr=`, `?service=`, `?unix_socket=`, absolute-path host, and network DSNs with no host info — all default-deny without this flag. Also disables the DNS-rebinding re-check before each probe/fetch — opting in means trusting the host end-to-end. |
 

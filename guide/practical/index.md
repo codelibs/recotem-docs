@@ -46,4 +46,4 @@ export RECOTEM_API_PLAINTEXT="<value of plaintext>"
 5. Run `recotem serve` and call the API.
 6. Retrain on a schedule.
 
-The scores and recommendations shown in these guides come from real runs with Recotem 2.1.0. Yours will differ somewhat: a run is [not fully reproducible](/docs/recipe-reference#reproducibility), and a different algorithm can win a close race.
+The scores and recommendations shown in these guides come from real runs with the Recotem 2.2 development build. Yours will differ somewhat: a run is [not fully reproducible](/docs/recipe-reference#reproducibility), and a different algorithm can win a close race.

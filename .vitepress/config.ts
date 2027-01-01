@@ -546,7 +546,7 @@ export default defineConfig({
           // v1 JA (still under root locale)
           '/1.0/ja/guide/': v1GuideSidebar('ja'),
           '/1.0/ja/docs/': v1DocsSidebar('ja'),
-          // v2.1 preview (in development) — under root locale like the archives
+          // v2.x version directories — under root locale like the 1.0 archive
           '/2.1/guide/': v2GuideSidebar('en', '/2.1'),
           '/2.1/docs/': v2DocsSidebar('en', '/2.1'),
           '/2.1/ja/guide/': v2GuideSidebar('ja', '/2.1'),

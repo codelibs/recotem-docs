@@ -5,7 +5,7 @@ description: "Recotem の終了コードとエラーのリファレンス。reco
 
 # 終了コードとエラー
 
-`recotem train`、`recotem serve`、`recotem inspect`、`recotem validate` はいずれも例外を少数の明確な終了コードにマッピングします。stderr をパースする代わりに、CI、cron ラッパー、Kubernetes Job の再起動ロジックでこれらの終了コードを使用してください。
+`recotem train`、`recotem serve`、`recotem inspect`、`recotem validate`、`recotem init` はいずれも例外を少数の明確な終了コードにマッピングします。stderr をパースする代わりに、CI、cron ラッパー、Kubernetes Job の再起動ロジックでこれらの終了コードを使用してください。
 
 ## 終了コード一覧
 
@@ -54,6 +54,7 @@ description: "Recotem の終了コードとエラーのリファレンス。reco
 - `--dev-allow-unsigned` をコンパニオンフラグ `--i-understand-this-loads-arbitrary-code` なしで渡した場合 (終了コード 2 ではなく 8 — 下記の ConfigError を参照)。
 - `source.path` または `item_metadata.path` で許可されていないスキームを使用 (チェーン `::` fsspec プロトコル、`memory://` など)。
 - URI に埋め込まれた認証情報 (URI 内のユーザー名またはパスワード) が検出された。
+- `recotem init` で 1 つのカラムを 2 つの役割に指定した、またはレシピに書けないパスやカラム名を指定した。入力ファイルがない場合は使い方の誤りで、これも終了コード 2 です。
 
 **推奨対応:** レシピ YAML または `--env-var` の値を修正してください。これは永続的な設定エラーです。修正なしにリトライしないでください。
 
@@ -64,6 +65,7 @@ description: "Recotem の終了コードとエラーのリファレンス。reco
 データソース層で `DataSourceError` が発生します。一般的な原因:
 
 - CSV または Parquet の形式エラー (不正なファイル、区切り文字の誤り、エンコードの問題)。
+- [`recotem init`](/ja/guide/cli#recotem-init) が CSV を使えない (ユーザー ID やアイテム ID のカラムを判別できないなど)。
 - ソースデータに必要なカラムが存在しない。
 - レシピで参照しているローカル FS のパスが存在しないか、読み取れない。
 - BigQuery のスキーマ不一致 (カラム名または型がレシピの期待するスキーマと一致しない)。
@@ -168,6 +170,7 @@ SSRF ガード付きの HTTP/HTTPS フェッチャーでネットワークソー
 - `RECOTEM_SIGNING_KEYS` なし、かつ `--dev-allow-unsigned` なしで `recotem inspect` を実行。
 - `RECOTEM_ENV` が `development` でない場合に `--dev-allow-unsigned` を渡した (ゲートチェック)。
 - コンパニオンフラグ `--i-understand-this-loads-arbitrary-code` なしで `--dev-allow-unsigned` を渡した。
+- `recotem init --output` が `.yaml` で終わらない、入力ファイルと同じ、`--force` なしで既に存在する、または書き込めない。
 - `RECOTEM_MAX_PAYLOAD_BYTES` > `RECOTEM_MAX_ARTIFACT_BYTES` (設定誤りが serve 起動時に発生)。
 - バインドポートが既に使用中またはパーミッション拒否 (`EADDRINUSE`、`EACCES`、`EADDRNOTAVAIL`)。
 - レシピ単位の学習ロックパスがファイルシステムのパーミッション不足 (`EACCES` / `EPERM`) により作成またはオープンできず、`LockPermissionError` が発生した。これは意図的に終了コード 6 では**ありません** — 下記の `--fail-on-busy` の動作セクションを参照してください。
@@ -183,6 +186,16 @@ SSRF ガード付きの HTTP/HTTPS フェッチャーでネットワークソー
 :::
 
 **推奨対応:** 設定を修正せずにリトライしないでください。`RECOTEM_SIGNING_KEYS`、`RECOTEM_ENV`、およびエラーメッセージに記載されている環境変数を確認してください。`artifact_write_credentials` / `artifact_write_destination` の場合は、`output.path` に指定したバケットに対する書き込みロールまたはキーを確認してください。ローカルパスの場合は、`output.path` がディレクトリではなく*ファイル*を指しているかを確認してください。
+
+---
+
+## SIGTERM による `train` の停止 (143)
+
+SIGTERM を受けた `recotem train` は、上の表にはないステータス **143** (128 + 15) で終了します。`train` がコンテナの PID 1 でなければ、シグナルそのものがプロセスを終了させ、シェルは 143 を報告します。
+
+PID 1 の場合 (`docker run` や Kubernetes の Job では通常そうです) は、`train` がシグナルを処理して 143 で終了します。2.2.0 より前はカーネルがこのシグナルを捨てていたため、`docker stop` や Job の削除は猶予期間を待ち切ってから SIGKILL (137) でコンテナを終了させていました。
+
+終了は即時とは限りません。irspack 内の学習ステップのような長いネイティブ呼び出しは、先に完了します。それが猶予期間より長い場合は、やはりコンテナが SIGKILL されます。停止した実行は後処理をせず、`train_done` や `train_error` のイベントも記録しません。
 
 ---
 

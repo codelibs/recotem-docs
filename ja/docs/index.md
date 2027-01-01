@@ -128,6 +128,7 @@ artifacts/news_articles.<sha8>.recotem
 
 | コマンド | 用途 |
 |----------|------|
+| `recotem init <interactions.csv>` | ローカルの CSV から最初のレシピを書き出す |
 | `recotem train <recipe.yaml>` | データ取得、Optuna 探索、最良モデルの学習、アーティファクト署名 |
 | `recotem serve --recipes <dir>` | ホットスワップ付き FastAPI `/v1/recipes` サーバーの起動 |
 | `recotem inspect <artifact>` | アーティファクトヘッダーの読み取りと検証 (ペイロードのデシリアライズなし) |
