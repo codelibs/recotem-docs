@@ -55,7 +55,7 @@ The site uses an **"unversioned = latest stable"** model. Keep this model when a
 |---|---|---|
 | `/` | General landing (home) | Yes |
 | `docs/`, `guide/`, `learn/` (+ `ja/…`) | **Current stable** — the canonical docs. URLs are **unversioned and stable across releases**. | Yes |
-| `2.1/` (+ `2.1/ja/…`) | In-development next version preview. At 2.1's release its content is promoted to the root and **the directory stays**, as the permanent archive of 2.1. | No (`noindex`) |
+| `2.3/` (+ `2.3/ja/…`) | In-development next version preview. At 2.3's release its content is promoted to the root and **the directory stays**, as the permanent archive of 2.3. | No (`noindex`) |
 | `1.0/` (+ `1.0/ja/…`) | Archive of a released version | No (`noindex`) |
 | `2.0/`, … | Archive of a released version — the permanent target for `https://recotem.org/x.y/docs/…` links baked into that release | No (`noindex`) |
 
