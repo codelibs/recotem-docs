@@ -182,6 +182,8 @@ Common causes:
 ::: warning A remote write failure is exit 8 only when it is permanent
 On `s3://`, `gs://` and `az://`, a 401 is classified as a credential failure and a 403 or 404 as a destination failure — both exit 8. **5xx and 429 are deliberately excluded** and still exit 1, so a transient object-store error still looks transient to retry logic.
 
+One 503 is the exception. Cloud Storage can report a refused token as a 503 from a gRPC lookup that quotes the token error. A refused key (`invalid_grant`, `invalid_client`, `unauthorized_client`, `invalid_scope`), or a 401, 403 or 404 from the GKE / GCE metadata server, quoted there is `artifact_write_credentials` (exit 8). A token source that is failing or unreachable still exits 1.
+
 This costs a full training run: the classification happens at artifact-write time, after the model has been searched and trained. `recotem validate` does not exercise `output.path` write credentials, so a wrong role is not caught before the compute is spent.
 :::
 
