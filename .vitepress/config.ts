@@ -557,6 +557,11 @@ export default defineConfig({
           '/2.2/ja/guide/': v2GuideSidebar('ja', '/2.2'),
           '/2.2/ja/docs/': v2DocsSidebar('ja', '/2.2'),
 
+          '/2.3/guide/': v2GuideSidebar('en', '/2.3'),
+          '/2.3/docs/': v2DocsSidebar('en', '/2.3'),
+          '/2.3/ja/guide/': v2GuideSidebar('ja', '/2.3'),
+          '/2.3/ja/docs/': v2DocsSidebar('ja', '/2.3'),
+
           '/2.0/guide/': v2GuideSidebar('en', '/2.0'),
           '/2.0/docs/': v2DocsSidebar('en', '/2.0'),
           '/2.0/ja/guide/': v2GuideSidebar('ja', '/2.0'),
@@ -592,6 +597,9 @@ export default defineConfig({
 
           '/2.2/ja/guide/': v2GuideSidebar('ja', '/2.2'),
           '/2.2/ja/docs/': v2DocsSidebar('ja', '/2.2'),
+
+          '/2.3/ja/guide/': v2GuideSidebar('ja', '/2.3'),
+          '/2.3/ja/docs/': v2DocsSidebar('ja', '/2.3'),
 
           '/2.0/ja/guide/': v2GuideSidebar('ja', '/2.0'),
           '/2.0/ja/docs/': v2DocsSidebar('ja', '/2.0'),
